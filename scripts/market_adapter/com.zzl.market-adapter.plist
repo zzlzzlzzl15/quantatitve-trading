@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zzl.market-adapter</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/zzl/Desktop/个人文件夹/量化交易/external/tick-stock-panel/backend/.venv/bin/python</string>
+        <string>/Users/zzl/Desktop/个人文件夹/量化交易/scripts/market_adapter/server.py</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>3021</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易/logs/market_adapter.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易/logs/market_adapter.launchd.err.log</string>
+</dict>
+</plist>

@@ -1,0 +1,24 @@
+# Local — 本地落盘数据源插件
+#
+# 读取 TSP 自身 data/ 目录中已落盘的数据, 不需要任何 API Key:
+#   daily       data/kline_daily/ + data/kline_index_daily/  (原始价, volume 手, amount 元)
+#   adj_factor  data/adj_factor/all.parquet                 (symbol/trade_date/ex_factor)
+#   financial   data/financials/<table>/part.parquet         (symbol/period_end/announce_date/指标)
+#
+# 未声明 minute / depth5 / realtime / full_minute —— 属盘中实时数据,
+# 本地无法回补, 声明会让能力面板误报可用。这四项需接入 tdxquant 或 tickflow。
+
+name: local
+display_name: "本地数据"
+runtime: python
+entry: app.plugins.local.provider:LocalProvider
+check: app.plugins.local.provider:availability
+datasets: [daily, adj_factor, financial]
+description: "TSP 本地落盘数据源: 日K(个股/指数)、除权因子、财务数据(指标/三大报表)。无需 API Key, 数据全部来自本项目 data/ 目录; 分钟K与盘口等盘中数据需另接 tdxquant 或 TickFlow。"
+install_hint: "无需配置。把行情/财务数据导入 TSP 的 data/ 目录后, 在设置页把对应能力的数据源切到「本地数据」。"
+usage_notes:
+  - "日K: 原始价, volume 单位为手, amount 单位为元"
+  - "除权因子: 单事件比值(非累积), 由 indicators.pipeline 用 cum_prod 重建前复权价"
+  - "财务数据: 每个标的保留全部历史报告期, 可用于 PIT 因子与基本面分析"
+  - "分钟K / 五档盘口 / 实时行情 / 全量分钟: 盘中数据本地无法回补, 需 tdxquant (通达信) 或 TickFlow"
+homepage: ""

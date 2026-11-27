@@ -1,0 +1,84 @@
+# 免费行情源 —— 本地适配服务 (scripts/market_adapter/server.py)
+#
+# 用新浪财经免费行情(腾讯兜底)提供四个盘中数据集, 无需任何 API Key:
+#   realtime     全市场实时快照 (8 批并发, 服务端 60s 缓存)
+#   depth5       买卖五档 (行情接口内嵌, 不额外计费)
+#   minute       1 分钟 K (约最近 4 个交易日, 仅适合盘中/分时与近期分钟回测)
+#   full_minute  全市场当日分钟修复轮 (盘中持续落盘 data/kline_minute/)
+#
+# 单位: volume=手, amount=元, 涨跌幅/振幅=小数制 (0.0366 = 3.66%)。
+# 适配服务需先启动: python3 scripts/market_adapter/server.py
+name: free_market
+display_name: "免费行情(新浪/腾讯)"
+auth:
+  type: none
+
+datasets:
+  realtime:
+    url: http://127.0.0.1:3021/realtime
+    method: GET
+    rpm: 60
+    timeout: 30
+    response_path: data
+    pct_unit: decimal
+    field_map:
+      symbol: symbol
+      name: name
+      last_price: last_price
+      prev_close: prev_close
+      open: open
+      high: high
+      low: low
+      volume: volume
+      amount: amount
+      change_pct: change_pct
+      change_amount: change_amount
+      amplitude: amplitude
+      turnover_rate: turnover_rate
+      timestamp: timestamp
+
+  depth5:
+    url: http://127.0.0.1:3021/depth5
+    method: GET
+    batch: 100
+    rpm: 60
+    timeout: 30
+    response_path: data
+    field_map:
+      symbol: symbol
+      bids: bids
+      asks: asks
+
+  minute:
+    url: http://127.0.0.1:3021/minute
+    method: GET
+    batch: 20
+    rpm: 20
+    timeout: 120
+    response_path: data
+    field_map:
+      symbol: symbol
+      datetime: datetime
+      open: open
+      high: high
+      low: low
+      close: close
+      volume: volume
+      amount: amount
+
+  full_minute:
+    url: http://127.0.0.1:3021/full_minute
+    method: GET
+    batch: 50
+    rpm: 20
+    timeout: 120
+    response_path: data
+    field_map:
+      symbol: symbol
+      datetime: datetime
+      open: open
+      high: high
+      low: low
+      close: close
+      volume: volume
+      amount: amount

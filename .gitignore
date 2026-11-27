@@ -1,0 +1,37 @@
+# ===================== Python / Node 环境 =====================
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+*.egg-info/
+
+# ===================== 本地行情/财务数据 (大体量, 不可入库) =====================
+data/akshare_cn_1d/
+data/futures_cn_1d/
+external/tick-stock-panel/data/
+external/tick-stock-panel/backend/data/
+
+# ===================== 训练产物与实验跟踪 =====================
+mlruns/
+catboost_info/
+.tmp_tsp_push/
+external/tick-stock-panel/data/.mining_process.lock
+external/tick-stock-panel/data/.matrix_generation_stock.lock
+
+# ===================== 报告/日志 (保留代码与 md, 排除大数据) =====================
+reports/pattern_hit_stats/
+logs/
+*.log
+
+# ===================== qlib 等产生的垃圾空目录 =====================
+Users/
+var/
+**/filelock
+.DS_Store
+.tmp_nested_git/

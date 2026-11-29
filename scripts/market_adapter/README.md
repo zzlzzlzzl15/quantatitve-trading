@@ -36,6 +36,24 @@ launchctl bootout gui/$(id -u)/com.zzl.market-adapter        # 停止
 
 日志：`logs/market_adapter.log`（手动启动）或 `logs/market_adapter.launchd*.log`（launchd）。
 
+## 日K 自动同步 (launchd)
+
+面板自身的日K同步是工作日 15:35 的一次性 cron，错过不补、启动时也不补。
+`auto_sync_daily.py` + `com.zzl.tsp-daily-sync.plist` 解决这个问题：
+
+- **开机/登录后**：等后端就绪，自动判断日K是否落后，落后就触发盘后管道补缺口
+- **工作日 15:45 与 20:00**：各补一次（应对白天关机错过 15:35）
+- 数据已最新时脚本立即退出，不做多余操作；面板接口自带单飞去重
+
+```bash
+# 手动跑一次
+external/tick-stock-panel/backend/.venv/bin/python scripts/market_adapter/auto_sync_daily.py
+external/tick-stock-panel/backend/.venv/bin/python scripts/market_adapter/auto_sync_daily.py --force
+launchctl kickstart -k gui/$(id -u)/com.zzl.tsp-daily-sync   # 立即触发 launchd 任务
+```
+
+日志：`logs/tsp_daily_sync.launchd.log`。
+
 ## 面板侧配置
 
 - 数据源 YAML：`external/tick-stock-panel/data/data_sources/free_market.yaml`

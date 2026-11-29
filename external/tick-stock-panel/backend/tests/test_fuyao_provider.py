@@ -100,6 +100,9 @@ def _provider_with(monkeypatch, pages, count=None, error=None, **fake_kwargs):
 
 def test_snapshot_units_and_field_mapping(monkeypatch):
     """核心口径: price_change_ratio_pct 百分数 → change_pct 小数制 (1.72 → 0.0172)。"""
+    # 名称走本地维表兜底; 本用例固定为空, 以断言"上游不提供且本地无匹配时不伪造"
+    monkeypatch.setattr(
+        "app.plugins.fuyao.provider._load_local_name_map", lambda: {})
     provider, _ = _provider_with(monkeypatch, [[_row()]])
     records = provider.get_realtime()
     assert len(records) == 1
@@ -115,10 +118,20 @@ def test_snapshot_units_and_field_mapping(monkeypatch):
     assert r["volume"] == 12345
     assert r["amount"] == 1.83e9
     assert r["timestamp"] > 0
-    # 快照不提供的字段必须为 None, 不启发式伪造
+    # 快照不提供且本地无匹配的字段必须为 None, 不启发式伪造
     assert r["name"] is None
     assert r["amplitude"] is None
     assert r["turnover_rate"] is None
+
+
+def test_snapshot_name_filled_from_local_map(monkeypatch):
+    """fuyao 快照无名称: 用本地维表映射填充 symbol → name。"""
+    monkeypatch.setattr(
+        "app.plugins.fuyao.provider._load_local_name_map",
+        lambda: {"600519.SH": "贵州茅台"})
+    provider, _ = _provider_with(monkeypatch, [[_row()]])
+    records = provider.get_realtime()
+    assert records[0]["name"] == "贵州茅台"
 
 
 def test_missing_pct_derives_decimal_from_change_amount(monkeypatch):

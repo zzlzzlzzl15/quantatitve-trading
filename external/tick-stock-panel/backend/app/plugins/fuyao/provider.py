@@ -264,7 +264,66 @@ def _dump_date_range(path: Path) -> tuple[date | None, date | None]:
     return row["dmin"][0], row["dmax"][0]
 
 
-def _map_snapshot_row(row: dict, fetched_ms: int, *, volume_to_hand: bool = True) -> dict | None:
+def _load_local_name_map() -> dict[str, str]:
+    """fuyao 快照不返回股票名称, 用本地维表匹配填充 symbol → name。
+
+    来源 (优先级): instruments 维表 (含 ETF/指数时可扩展) + 研究目录 stock_names.json。
+    按文件 mtime 缓存, 维表更新后无需重启即可生效; 任何失败都静默返回空映射
+    (名称缺失不阻断行情)。
+    """
+    import json
+
+    try:
+        from app.config import settings
+
+        data_dir = Path(settings.data_dir)
+    except Exception:  # noqa: BLE001
+        return {}
+
+    # data_dir = <workspace>/external/tick-stock-panel/data → 上溯三级到 workspace 根
+    workspace = data_dir.parent.parent.parent
+    candidates = [
+        data_dir / "instruments" / "part.parquet",
+        workspace / "data" / "stock_names.json",
+    ]
+    try:
+        sig = tuple((p, p.stat().st_mtime_ns) for p in candidates if p.exists())
+    except OSError:
+        sig = ()
+    cache = getattr(_load_local_name_map, "_cache", None)
+    if cache is not None and cache[0] == sig and sig:
+        return cache[1]
+
+    names: dict[str, str] = {}
+    inst = candidates[0]
+    if inst.exists():
+        try:
+            idf = pl.read_parquet(inst)
+            if {"symbol", "name"} <= set(idf.columns):
+                for sym, nm in idf.select(["symbol", "name"]).iter_rows():
+                    if sym and nm:
+                        names[str(sym)] = str(nm)
+        except Exception:  # noqa: BLE001
+            logger.debug("fuyao 名称兜底读取 instruments 失败", exc_info=True)
+    sj = candidates[1]
+    if sj.exists():
+        try:
+            raw = json.loads(sj.read_text(encoding="utf-8"))
+            for code, val in raw.items():
+                if not isinstance(val, (list, tuple)) or len(val) < 2:
+                    continue
+                nm, ex = val[0], val[1]
+                if nm and ex:
+                    names.setdefault(f"{code}.{ex}", str(nm))
+        except Exception:  # noqa: BLE001
+            logger.debug("fuyao 名称兜底读取 stock_names.json 失败", exc_info=True)
+
+    _load_local_name_map._cache = (sig, names)  # type: ignore[attr-defined]
+    return names
+
+
+def _map_snapshot_row(row: dict, fetched_ms: int, *, volume_to_hand: bool = True,
+                      name_map: dict[str, str] | None = None) -> dict | None:
     """扶摇快照行 → 内部 realtime record。字段缺失时按依赖推导, 不伪造数据。
 
     实测字段(2026-08): high_price / low_price / prev_price;
@@ -290,9 +349,12 @@ def _map_snapshot_row(row: dict, fetched_ms: int, *, volume_to_hand: bool = True
 
     volume = _to_float(row.get("volume"))
 
+    # fuyao 快照无名称字段: 优先用上游 (若将来提供), 否则用调用方传入的本地维表匹配
+    name = row.get("name") or (name_map or {}).get(str(symbol))
+
     return {
         "symbol": symbol,
-        "name": row.get("name"),  # 快照无名称, 由下游维表关联
+        "name": name,
         "last_price": last,
         "prev_close": prev,
         "open": _to_float(row.get("open_price")),
@@ -426,10 +488,12 @@ class FuyaoProvider:
         # 优先用服务端时间戳(行情归属); 缺失时退回本地时间
         fetched_ms = server_ts or int(time.time() * 1000)
 
+        # fuyao 快照不返回名称: 每轮只构建一次本地维表映射, 逐行填充
+        name_map = _load_local_name_map()
         records = []
         dropped = 0
         for row in rows:
-            rec = _map_snapshot_row(row, fetched_ms)
+            rec = _map_snapshot_row(row, fetched_ms, name_map=name_map)
             if rec is not None:
                 records.append(rec)
             else:

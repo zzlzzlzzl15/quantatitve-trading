@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zzl.tsp-daily-sync</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/zzl/Desktop/个人文件夹/量化交易/external/tick-stock-panel/backend/.venv/bin/python</string>
+        <string>/Users/zzl/Desktop/个人文件夹/量化交易/scripts/market_adapter/auto_sync_daily.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易</string>
+
+    <!-- 开机/登录后跑一次 (脚本内部会先等后端就绪, 再判断是否需要补缺口) -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- 工作日盘后 15:45 各跑一次 (脚本会判断缺口, 数据已最新则空跑退出) -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>45</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>45</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>45</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>45</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>45</integer></dict>
+        <!-- 晚上再补一次, 应对白天电脑关机/15:45 未开机的情况 -->
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+    </array>
+
+    <!-- 错过触发点 (当时关机), 开机后补跑一次 -->
+    <key>StartCalendarIntervalCanBeDelayed</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易/logs/tsp_daily_sync.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易/logs/tsp_daily_sync.launchd.err.log</string>
+</dict>
+</plist>

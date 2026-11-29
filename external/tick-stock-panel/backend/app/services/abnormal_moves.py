@@ -306,11 +306,21 @@ def build_intraday(repo: Any, limit: int = 500) -> dict[str, Any]:
     sig_cols = {k: hits[c].fill_null(False).to_list() for c, k in present}
     base_cols = [c for c in _INTRADAY_COLS if c in hits.columns]
     base = hits.select(base_cols).to_dicts()
+    # 名称兜底: 部分实时源 (如 fuyao 快照) 不返回 name, 用 instruments 维表补齐,
+    # 避免异动监控只有代码没有名称。
+    name_map: dict[str, str] = {}
+    if any(not r.get("name") for r in base):
+        try:
+            name_map = repo.get_name_map()
+        except Exception:  # noqa: BLE001 - 名称兜底失败不阻断异动计算
+            name_map = {}
     rows: list[dict[str, Any]] = []
     for i, r in enumerate(base):
         signals = [k for k, flags in sig_cols.items() if flags[i]]
+        name = r.get("name") or name_map.get(str(r.get("symbol")))
         rows.append({
             **{c: r.get(c) for c in base_cols},
+            "name": name,
             "signals": signals,
             "_prio": min((_INTRADAY_PRIORITY[s] for s in signals), default=99),
         })

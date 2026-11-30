@@ -35,3 +35,8 @@ var/
 **/filelock
 .DS_Store
 .tmp_nested_git/
+
+# ===== 回测大数据产物 (v1.0.0) =====
+reports/stock_rotation/prepare_cache.pkl
+reports/stock_rotation/*.csv
+reports/backtest_small_cap/

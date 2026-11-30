@@ -190,6 +190,10 @@ def build_frames(paths: list[Path]) -> tuple[pl.DataFrame, pl.DataFrame]:
             (pl.col("close") * pl.col("factor")).alias("raw_close"),
             (pl.col("high") * pl.col("factor")).alias("raw_high"),
             (pl.col("low") * pl.col("factor")).alias("raw_low"),
+            # open 的原始价必须同样还原 —— 少了它, to_raw_prices 只能用
+            # close/raw_close(=1/累积因子) 反推, 方向反了会让高分红老股的
+            # 开盘价缩小 10~100 倍 (见 to_raw_prices 注释)。
+            (pl.col("open") * pl.col("factor")).alias("raw_open"),
             # 成交额(元) = 复权均价 × 复权因子 × 成交量(股) → 还原真实成交额
             (pl.col("vwap") * pl.col("factor") * pl.col("volume")).alias("amount"),
             # TSP 契约: 成交量单位是「手」(1 手 = 100 股), akshare 是股 → 换算
@@ -198,7 +202,7 @@ def build_frames(paths: list[Path]) -> tuple[pl.DataFrame, pl.DataFrame]:
         frames.append(
             df.select(
                 "symbol", "code", "kind", "date", "open", "high", "low", "close",
-                "volume", "amount", "raw_close", "raw_high", "raw_low",
+                "volume", "amount", "raw_close", "raw_high", "raw_low", "raw_open",
             )
         )
         metas.append({"symbol": symbol, "code": code, "kind": kind})
@@ -207,13 +211,24 @@ def build_frames(paths: list[Path]) -> tuple[pl.DataFrame, pl.DataFrame]:
     return pl.concat(frames, how="vertical_relaxed"), pl.DataFrame(metas)
 
 
-def no_limit_window_table(df: pl.DataFrame) -> pl.DataFrame:
+def no_limit_window_table(
+    df: pl.DataFrame, listing_override: dict[str, date] | None = None
+) -> pl.DataFrame:
     """注册制新股无涨跌幅窗口 (官方 no_limit_window_days 口径)。
 
     近似上市日 = 数据集内该 symbol 的首个交易日 (akshare 行情自上市首日起),
     官方函数再按制度生效日判断该股是否适用 5 日 / 1 日无涨跌幅窗口。
+
+    listing_override: 显式指定 {symbol: 上市日} 时优先使用 —— 增量补列时若只喂
+    局部窗口, 「数据集首行」不再是真实上市日, 会把老股误判成新股而失效涨停判定。
     """
-    listing = df.group_by("symbol").agg(pl.col("date").min().alias("listing"))
+    if listing_override:
+        listing = pl.DataFrame(
+            {"symbol": list(listing_override), "listing": list(listing_override.values())},
+            schema={"symbol": pl.Utf8, "listing": pl.Date},
+        )
+    else:
+        listing = df.group_by("symbol").agg(pl.col("date").min().alias("listing"))
     rows: list[dict] = []
     for symbol, first in zip(
         listing["symbol"].to_list(), listing["listing"].to_list(), strict=True
@@ -241,7 +256,11 @@ def no_limit_window_table(df: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def enrich(df: pl.DataFrame, is_st_map: dict[str, bool]) -> pl.DataFrame:
+def enrich(
+    df: pl.DataFrame,
+    is_st_map: dict[str, bool],
+    listing_override: dict[str, date] | None = None,
+) -> pl.DataFrame:
     """补齐 TSP enriched 存储列: 连板状态 / quote_ts / turnover_rate。
 
     涨跌停与连板口径完全对齐 TSP backend/app/indicators/pipeline.py:
@@ -261,7 +280,7 @@ def enrich(df: pl.DataFrame, is_st_map: dict[str, bool]) -> pl.DataFrame:
     else:
         df = df.with_columns(pl.lit(False).alias("_is_st"))
     # 注册制新股无涨跌幅窗口
-    df = df.join(no_limit_window_table(df), on="symbol", how="left")
+    df = df.join(no_limit_window_table(df, listing_override), on="symbol", how="left")
     df = df.with_columns(
         (
             (pl.col("date").rank("ordinal").over("symbol") <= pl.col("_no_limit_days"))
@@ -381,17 +400,22 @@ def write_partitions(
 def to_raw_prices(part: pl.DataFrame) -> pl.DataFrame:
     """enriched (前复权) → 原始日 K (未复权)。
 
-    factor = close / raw_close 即当日复权比例; 原始价 = 前复权价 × factor。
+    factor = close / raw_close 即当日复权比例 (等于 1/累积因子)。
+
+    ⚠ open 必须直接用 raw_open, 不能写成 ``open * factor``:
+    那样等于把前复权开盘价多除了一次累积因子, 高分红老股 (累积因子 3~10)
+    的开盘价会缩小 10~100 倍, 直接破坏 open_t+1 撮合价与整手数。
+    2023-06-28 的 600998.SH 就是实例: open=1.545, 正确值 15.03。
     """
     return (
         part.with_columns((pl.col("close") / pl.col("raw_close")).alias("_factor"))
         .with_columns(
-            (pl.col("open") * pl.col("_factor")).alias("open"),
+            pl.col("raw_open").alias("open"),
             pl.col("raw_close").alias("close"),
             pl.col("raw_high").alias("high"),
             pl.col("raw_low").alias("low"),
         )
-        .drop("_factor")
+        .drop("_factor", "raw_open")
     )
 
 

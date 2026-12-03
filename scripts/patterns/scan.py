@@ -75,19 +75,31 @@ def load_sector_bars(end: date | None = None) -> pl.DataFrame:
         .sort(["symbol", "date"])
 
 
-def run_detectors(key: str, closes, highs, lows, vols, plow, phigh) -> object:
+def run_detectors(key: str, closes, highs, lows, vols, plow, phigh,
+                 atr_now: float | None = None) -> object:
+    """派发到具体检测器。
+
+    atr_now: 预计算好的 ATR (序列级量), 传入可避免每个切点重算 ATR 序列
+             (回溯性能瓶颈之一: atr_series 曾占 2.3s/板块)。
+    """
     if key == DOUBLE_BOTTOM:
-        return detect_double(closes, highs, lows, plow, phigh, key=DOUBLE_BOTTOM)
+        return detect_double(closes, highs, lows, plow, phigh, key=DOUBLE_BOTTOM,
+                             atr_now=atr_now)
     if key == DOUBLE_TOP:
-        return detect_double(closes, highs, lows, plow, phigh, key=DOUBLE_TOP)
+        return detect_double(closes, highs, lows, plow, phigh, key=DOUBLE_TOP,
+                             atr_now=atr_now)
     if key == HEAD_SHOULDER_BOTTOM:
-        return detect_head_shoulder(closes, highs, lows, plow, phigh, key=HEAD_SHOULDER_BOTTOM)
+        return detect_head_shoulder(closes, highs, lows, plow, phigh,
+                                    key=HEAD_SHOULDER_BOTTOM, atr_now=atr_now)
     if key == INVERSE_HEAD_SHOULDER:
-        return detect_head_shoulder(closes, highs, lows, plow, phigh, key=INVERSE_HEAD_SHOULDER)
+        return detect_head_shoulder(closes, highs, lows, plow, phigh,
+                                    key=INVERSE_HEAD_SHOULDER, atr_now=atr_now)
     if key == TRIPLE_BOTTOM:
-        return detect_triple(closes, highs, lows, plow, phigh, key=TRIPLE_BOTTOM)
+        return detect_triple(closes, highs, lows, plow, phigh, key=TRIPLE_BOTTOM,
+                             atr_now=atr_now)
     if key == TRIPLE_TOP:
-        return detect_triple(closes, highs, lows, plow, phigh, key=TRIPLE_TOP)
+        return detect_triple(closes, highs, lows, plow, phigh, key=TRIPLE_TOP,
+                             atr_now=atr_now)
     if key == CUP_HANDLE:
         return detect_cup_handle(closes, highs, lows, phigh, plow)
     if key == LATENT_BOTTOM:

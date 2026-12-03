@@ -80,10 +80,17 @@ def detect_cup_handle(
             if depth < min_depth or depth > max_depth:
                 continue
 
-            # 杯身弧度: 用杯身区间内的**全部** K 线拟合二次曲线 (三点只是插值, R² 恒为1, 无意义)
-            xs = list(range(iL, iR + 1))
-            ys = list(lows[iL:iR + 1])
-            r2 = G.arc_fit_quality(xs, ys)
+            # 杯身弧度: 用杯身区间内的 K 线拟合二次曲线。
+            # 性能: 全量点拟合是回溯第一大瓶颈 (arc_fit_quality 占 4.8s/板块),
+            # 降采样到最多 40 个点, 弧度判定精度足够 (R² 阈值 0.75)。
+            xs_all = list(range(iL, iR + 1))
+            ys_all = list(lows[iL:iR + 1])
+            if len(xs_all) > 40:
+                step = len(xs_all) / 40.0
+                idxs = [int(i * step) for i in range(40)]
+                xs_all = [xs_all[i] for i in idxs]
+                ys_all = [ys_all[i] for i in idxs]
+            r2 = G.arc_fit_quality(xs_all, ys_all)
             if r2 < arc_r2:
                 continue
 

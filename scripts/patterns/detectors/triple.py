@@ -35,6 +35,7 @@ def detect_triple(
     max_neckline_slope: float = 0.012,   # 颈线相对斜率上限
     min_gap: int = 5,
     max_age_bars: int = 15,
+    atr_now: float | None = None,
 ) -> PatternHit:
     """识别三尊底/三重顶。"""
     hit = PatternHit(key=key)

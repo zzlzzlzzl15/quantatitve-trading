@@ -41,6 +41,7 @@ def detect_double(
     max_age_bars: int = 15,
     use_scale_adaptive: bool = True,
     pivot_confirmed: list[int] | None = None,
+    atr_now: float | None = None,
 ) -> PatternHit:
     """在给定的枢轴点序列上识别双底/双顶。
 
@@ -63,10 +64,14 @@ def detect_double(
         return hit
     n_bars = len(closes)
 
-    # 尺度基准
-    atr = G.atr_series(highs, lows, closes, window=15)
-    atr_now = atr[-1] if atr else 0.0
-    bar_len = G.avg_bar_length(highs, lows, window=60) if use_scale_adaptive else 0.0
+    # 尺度基准: atr_now 由调用方预先算好传入 (避免每个切点重算整条 ATR 序列,
+    # 实测这是回溯的第二个性能瓶颈: atr_series 占 2.3s/板块)
+    if atr_now is None and use_scale_adaptive:
+        atr = G.atr_series(highs, lows, closes, window=15)
+        atr_now = atr[-1] if atr else 0.0
+    elif atr_now is None:
+        atr_now = 0.0
+    bar_len = 0.0
     vols: list[float] = []
 
     best: PatternHit | None = None

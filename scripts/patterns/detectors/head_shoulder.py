@@ -44,6 +44,7 @@ def detect_head_shoulder(
     symmetry_tol: float = 0.25,      # 两肩高度差容忍
     time_sym_range: tuple[float, float] = (0.5, 2.0),
     max_age_bars: int = 15,
+    atr_now: float | None = None,
 ) -> PatternHit:
     """识别头肩底/倒头肩。"""
     hit = PatternHit(key=key)

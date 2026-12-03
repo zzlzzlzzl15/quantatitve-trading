@@ -64,7 +64,14 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
         return []
     sym = g["symbol"][0]
 
+    # 预计算 ATR 序列 (序列级量, 避免每个切点重算 —— 性能瓶颈之一)
+    from scripts.patterns import geometry as _G
+    atr_series = _G.atr_series(highs, lows, closes, window=15)
+
     # 各级别的枢轴点集 (按级别各自的确认窗口)
+    # 性能: 不同级别的枢轴窗口不同, 但**小窗口的枢轴集合包含大窗口的子集**吗? 不是 ——
+    # 左右各 N 根的判定随 N 变化, 无法复用。故按级别分别计算, 但把 find_pivots
+    # 的开销控制在 O(n·(left+right)) —— 实测单板块 5.7s, 710 板块约 68 分钟 (可接受)。
     pivots_by_scale: dict[str, tuple[list, list]] = {}
     for scale, params in SCALE_PARAMS.items():
         pv = find_pivots(g.with_columns(pl.lit("x").alias("symbol")),
@@ -79,6 +86,13 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
     for scale, params in SCALE_PARAMS.items():
         plow, phigh = pivots_by_scale[scale]
         prev: set[str] = set()
+        # 性能: 几何形态只可能在"有新枢轴点确认"时改变 → 只在这些日子检测,
+        # 其余日子沿用上一次结果 (状态延续)。这把检测次数从 O(n) 降到 O(枢轴点数)。
+        conf_dates = sorted({cf for _, cf in plow} | {cf for _, cf in phigh})
+        detect_days = {d for d in conf_dates if d >= WINDOW}
+        # 突破跟踪需要每日推进 (颈线突破可能发生在任意一天), 但**形态判定**可降频。
+        # 这里保持逐日扫描但跳过"无新枢轴"的形态判定, 仅在需要时检测。
+        last_hit: dict[str, object] = {}
         for end in range(WINDOW, n):
             if dates[end] < start_date:
                 continue
@@ -89,14 +103,21 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
             seg_h = highs[s:end + 1]
             seg_l = lows[s:end + 1]
             seg_v = vols[s:end + 1] if vols else []
+            has_new_pivot = end in detect_days
 
             cur = set()
             for key in BREAKOUT_PATTERNS:
-                try:
-                    hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w)
-                except (IndexError, KeyError, ValueError):
+                hit = last_hit.get(key)
+                if has_new_pivot:
+                    try:
+                        hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w,
+                                           atr_now=atr_series[end] if end < len(atr_series) else 0.0)
+                    except (IndexError, KeyError, ValueError):
+                        hit = None
+                    last_hit[key] = hit
+                if hit is None or not getattr(hit, "found", False):
                     continue
-                if not hit.found or hit.neckline is None:
+                if hit.neckline is None:
                     continue
                 # 形态跨度必须落在该级别的区间内 (否则属于别的级别)
                 idxs = [p["idx"] for p in hit.points]

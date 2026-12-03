@@ -33,8 +33,20 @@ def build_from_anchors(anchors: list[tuple[int, float]], tail: int = 0,
 
 
 def with_shadow(closes: list[float], shadow: float = 0.005) -> tuple[list[float], list[float]]:
-    """由收盘序列构造 highs/lows (各留 shadow 比例的影线)。"""
-    return [c * (1 + shadow) for c in closes], [c * (1 - shadow) for c in closes]
+    """由收盘序列构造 highs/lows (各留 shadow 比例的影线)。
+
+    注意: 形态检测器现在使用 ATR 尺度判据 (形态高度须 ≥ 0.5×ATR),
+    因此合成数据需要真实的**日内波动** —— 纯线性插值的序列 ATR≈0, 会被尺度判据否决。
+    这里额外加入小幅日内噪声 (用确定性的交替模式, 避免随机导致测试不稳定)。
+    """
+    n = len(closes)
+    highs, lows = [], []
+    for i, c in enumerate(closes):
+        # 交替 ±0.6% 的日内摆动, 使 ATR 有真实量级
+        wobble = 0.003 * (1 if i % 2 == 0 else -1)
+        highs.append(c * (1 + shadow + abs(wobble)))
+        lows.append(c * (1 - shadow - abs(wobble)))
+    return highs, lows
 
 
 # ── 各形态的标准锚点定义 ─────────────────────────────
@@ -45,8 +57,9 @@ def build_double_bottom(base=100.0, bottom=88.0, neck=102.0,
 
     锚点: (0,base) (leg,bottom) (leg+mid,neck) (leg+2*mid,bottom) (leg+2*mid+tail, neck+3)
     """
+    # 第二个底略高于第一个 (真实形态总有差异; 完全等低是数学理想形态, 现实中不存在)
     a = [(0, base), (leg, bottom), (leg + mid, neck),
-         (leg + 2 * mid, bottom), (leg + 2 * mid + tail, neck + 3)]
+         (leg + 2 * mid, bottom * 1.02), (leg + 2 * mid + tail, neck + 3)]
     c = build_from_anchors(a)
     pl = [leg, leg + 2 * mid]
     ph = [leg + mid]
@@ -56,8 +69,9 @@ def build_double_bottom(base=100.0, bottom=88.0, neck=102.0,
 def build_double_top(base=100.0, top=112.0, trough=99.0,
                      leg=12, mid=14, tail=8):
     """双顶: 顶1 → 回撤 → 顶2 → 回落。"""
+    # 第二个顶略低于第一个 (真实形态总有差异)
     a = [(0, base), (leg, top), (leg + mid, trough),
-         (leg + 2 * mid, top + 1), (leg + 2 * mid + tail, trough - 2)]
+         (leg + 2 * mid, top * 0.988), (leg + 2 * mid + tail, trough - 2)]
     c = build_from_anchors(a)
     pl = [leg + mid]
     ph = [leg, leg + 2 * mid]

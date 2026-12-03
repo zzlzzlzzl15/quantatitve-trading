@@ -1,0 +1,87 @@
+{
+  "date": "2026-11-30",
+  "regime": {
+    "date": "2026-11-30",
+    "state": "S1_下跌中",
+    "pos_cap": 0.2,
+    "style": "cyb",
+    "note": "平滑确认后切换",
+    "sh_state": "S3_准备反弹",
+    "sz_state": "S3_准备反弹",
+    "cyb_state": "S1_下跌中"
+  },
+  "playbook": {
+    "play": "防守",
+    "note": "空仓或极轻仓试错；不新开突破仓"
+  },
+  "card": "反弹卡(防守期仅参考)",
+  "candidates": [
+    {
+      "symbol": "884009.TI",
+      "name": "果蔬加工",
+      "tag": "industry",
+      "rally_score": 93.79,
+      "breakout_score": 68.48,
+      "pattern_score": 0.0,
+      "dd120": 0.2805,
+      "vol_ratio20": 0.56,
+      "rel_mom20": -0.0819,
+      "mom5": 0.0494,
+      "patterns": ""
+    },
+    {
+      "symbol": "884211.TI",
+      "name": "有机硅",
+      "tag": "industry",
+      "rally_score": 91.43,
+      "breakout_score": 74.89,
+      "pattern_score": 0.0,
+      "dd120": 0.3278,
+      "vol_ratio20": 0.643,
+      "rel_mom20": -0.0126,
+      "mom5": 0.0557,
+      "patterns": ""
+    },
+    {
+      "symbol": "884003.TI",
+      "name": "其他种植业",
+      "tag": "industry",
+      "rally_score": 91.06,
+      "breakout_score": 69.51,
+      "pattern_score": 0.0,
+      "dd120": 0.3545,
+      "vol_ratio20": 0.649,
+      "rel_mom20": -0.0438,
+      "mom5": 0.0439,
+      "patterns": ""
+    },
+    {
+      "symbol": "884051.TI",
+      "name": "炭黑",
+      "tag": "industry",
+      "rally_score": 89.95,
+      "breakout_score": 68.93,
+      "pattern_score": 0.0,
+      "dd120": 0.2246,
+      "vol_ratio20": 0.498,
+      "rel_mom20": -0.0469,
+      "mom5": 0.0211,
+      "patterns": ""
+    },
+    {
+      "symbol": "884012.TI",
+      "name": "农业综合",
+      "tag": "industry",
+      "rally_score": 89.68,
+      "breakout_score": 68.61,
+      "pattern_score": 0.0,
+      "dd120": 0.2828,
+      "vol_ratio20": 0.634,
+      "rel_mom20": -0.0524,
+      "mom5": 0.021,
+      "patterns": ""
+    }
+  ],
+  "avoid": [],
+  "market_mom20": 0.0
+}

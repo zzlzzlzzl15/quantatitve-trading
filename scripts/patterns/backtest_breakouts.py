@@ -34,7 +34,7 @@ from scripts.patterns.pivots import PIVOT_HIGH, PIVOT_LOW, find_pivots  # noqa: 
 from scripts.patterns.scan import run_detectors  # noqa: E402
 from scripts.patterns.detectors.base import DIRECTION  # noqa: E402
 from scripts.patterns.detectors.breakout import (  # noqa: E402
-    SCALE_PARAMS, find_breakout, infer_scale,
+    SCALE_PARAMS, find_breakout,
 )
 from scripts.patterns.backtest_events import (  # noqa: E402
     WINDOW, load_sector_bars, load_stock_bars,
@@ -47,7 +47,12 @@ BREAKOUT_PATTERNS = ("double_bottom", "double_top", "head_shoulder_bottom",
 
 
 def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
-    """对单标的: 检测 formed 形态并跟踪其颈线突破。"""
+    """对单标的: 按**每个级别各自的枢轴窗口**检测 formed 形态, 并跟踪其颈线突破。
+
+    参考 precise-patterns 的多时间框架思想: minor/major/grand 三级分别用
+    left/right = (2,3) / (3,5) / (5,8) 的枢轴确认窗口, 让"级别"由枢轴粒度
+    决定, 而不是用同一套枢轴再事后按跨度贴标签。
+    """
     closes = g["close"].to_list()
     highs = g["high"].to_list()
     lows = g["low"].to_list()
@@ -59,74 +64,79 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
         return []
     sym = g["symbol"][0]
 
-    # 用 major 级枢轴 (left=3,right=5) 检测 formed
-    pv = find_pivots(g.with_columns(pl.lit("x").alias("symbol")),
-                     left=3, right=5)
-    types = pv["pivot"].to_list()
-    confs = pv["confirmed_at"].to_list()
-    plow = [(i, confs[i]) for i in range(n) if types[i] == PIVOT_LOW]
-    phigh = [(i, confs[i]) for i in range(n) if types[i] == PIVOT_HIGH]
+    # 各级别的枢轴点集 (按级别各自的确认窗口)
+    pivots_by_scale: dict[str, tuple[list, list]] = {}
+    for scale, params in SCALE_PARAMS.items():
+        pv = find_pivots(g.with_columns(pl.lit("x").alias("symbol")),
+                         left=params["left"], right=params["right"])
+        types = pv["pivot"].to_list()
+        confs = pv["confirmed_at"].to_list()
+        plow = [(i, confs[i]) for i in range(n) if types[i] == PIVOT_LOW]
+        phigh = [(i, confs[i]) for i in range(n) if types[i] == PIVOT_HIGH]
+        pivots_by_scale[scale] = (plow, phigh)
 
     rows = []
-    prev: set[str] = set()
-    for end in range(WINDOW, n):
-        if dates[end] < start_date:
-            continue
-        s = end - WINDOW + 1
-        pl_w = [i - s for i, cf in plow if cf <= end and i >= s]
-        ph_w = [i - s for i, cf in phigh if cf <= end and i >= s]
-        seg_c = closes[s:end + 1]
-        seg_h = highs[s:end + 1]
-        seg_l = lows[s:end + 1]
-        seg_v = vols[s:end + 1] if vols else []
-
-        cur = set()
-        for key in BREAKOUT_PATTERNS:
-            try:
-                hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w)
-            except (IndexError, KeyError, ValueError):
+    for scale, params in SCALE_PARAMS.items():
+        plow, phigh = pivots_by_scale[scale]
+        prev: set[str] = set()
+        for end in range(WINDOW, n):
+            if dates[end] < start_date:
                 continue
-            if not hit.found or hit.neckline is None:
-                continue
-            cur.add(key)
-            if key in prev:
-                continue
+            s = end - WINDOW + 1
+            pl_w = [i - s for i, cf in plow if cf <= end and i >= s]
+            ph_w = [i - s for i, cf in phigh if cf <= end and i >= s]
+            seg_c = closes[s:end + 1]
+            seg_h = highs[s:end + 1]
+            seg_l = lows[s:end + 1]
+            seg_v = vols[s:end + 1] if vols else []
 
-            # 新形成的形态: 推断级别 + 在全序列上找颈线突破
-            is_bottom = DIRECTION.get(key) == "bottom"
-            # 形态最深点: 用关键点的极值近似 (取 formed 窗口内的最低/最高)
-            extreme = min(seg_l) if is_bottom else max(seg_h)
-            # 形态跨度: 从 hit.points 推断
-            idxs = [p["idx"] for p in hit.points]
-            span = (max(idxs) - min(idxs)) if idxs else 0
-            scale = infer_scale(span)
+            cur = set()
+            for key in BREAKOUT_PATTERNS:
+                try:
+                    hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w)
+                except (IndexError, KeyError, ValueError):
+                    continue
+                if not hit.found or hit.neckline is None:
+                    continue
+                # 形态跨度必须落在该级别的区间内 (否则属于别的级别)
+                idxs = [p["idx"] for p in hit.points]
+                span = (max(idxs) - min(idxs)) if idxs else 0
+                if span < params["min_span"] or span > params["max_span"]:
+                    continue
+                cur.add(key)
+                if key in prev:
+                    continue
 
-            ev = find_breakout(
-                symbol=sym, pattern=key, is_bottom=is_bottom,
-                neckline=hit.neckline, extreme=extreme,
-                formed_idx=end, closes=closes, highs=highs, lows=lows,
-                volumes=vols, dates=dates,
-            )
-            if ev is not None:
-                rows.append({
-                    "symbol": sym,
-                    "pattern": key,
-                    "direction": DIRECTION.get(key),
-                    "scale": scale,
-                    "formed_date": dates[end],
-                    "breakout_date": ev.breakout_date,
-                    "wait_days": (ev.breakout_date - dates[end]).days
-                                 if hasattr(ev.breakout_date, "days") else None,
-                    "neckline": round(ev.neckline, 4),
-                    "breakout_price": round(ev.breakout_price, 4),
-                    "height": round(ev.height, 4),
-                    "height_pct": round(ev.height_pct, 4),
-                    "target": round(ev.target, 4),
-                    "volume_ratio": ev.volume_ratio,
-                    "volume_confirmed": ev.is_volume_confirmed,
-                    "formed_quality": round(float(hit.quality), 4),
-                })
-        prev = cur
+                # 新形成的形态: 在全序列上找颈线突破
+                is_bottom = DIRECTION.get(key) == "bottom"
+                extreme = min(seg_l) if is_bottom else max(seg_h)
+
+                ev = find_breakout(
+                    symbol=sym, pattern=key, is_bottom=is_bottom,
+                    neckline=hit.neckline, extreme=extreme,
+                    formed_idx=end, closes=closes, highs=highs, lows=lows,
+                    volumes=vols, dates=dates,
+                )
+                if ev is not None:
+                    rows.append({
+                        "symbol": sym,
+                        "pattern": key,
+                        "direction": DIRECTION.get(key),
+                        "scale": scale,
+                        "formed_date": dates[end],
+                        "breakout_date": ev.breakout_date,
+                        "wait_days": (ev.breakout_date - dates[end]).days
+                                     if hasattr(ev.breakout_date, "days") else None,
+                        "neckline": round(ev.neckline, 4),
+                        "breakout_price": round(ev.breakout_price, 4),
+                        "height": round(ev.height, 4),
+                        "height_pct": round(ev.height_pct, 4),
+                        "target": round(ev.target, 4),
+                        "volume_ratio": ev.volume_ratio,
+                        "volume_confirmed": ev.is_volume_confirmed,
+                        "formed_quality": round(float(hit.quality), 4),
+                    })
+            prev = cur
     return rows
 
 
@@ -136,6 +146,9 @@ def main() -> None:
     ap.add_argument("--start", default="2021-12-01")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--shard-dir", default=None,
+                    help="分片落盘目录: 每批写一个 parquet 分片, 中断可续跑")
+    ap.add_argument("--resume", action="store_true", help="跳过已完成分片")
     args = ap.parse_args()
 
     start = date.fromisoformat(args.start)
@@ -147,12 +160,32 @@ def main() -> None:
     print(f"{args.scope}: {len(syms)} 标的, 截至 {df['date'].max()}", flush=True)
 
     all_rows = []
+    shard_dir = Path(args.shard_dir) if args.shard_dir else None
+    if shard_dir:
+        shard_dir.mkdir(parents=True, exist_ok=True)
+    shard_size = 200
+
     for k, sym in enumerate(syms):
+        # 分片模式: 已完成的分片直接跳过 (可续跑)
+        if shard_dir:
+            shard = shard_dir / f"shard_{k // shard_size:04d}.parquet"
+            if args.resume and shard.exists():
+                try:
+                    all_rows.extend(pl.read_parquet(shard).to_dicts())
+                    continue
+                except Exception:  # noqa: BLE001
+                    pass
         g = df.filter(pl.col("symbol") == sym)
         if g.height < WINDOW + 45:
             continue
-        all_rows.extend(scan_breakouts_one(g, start))
-        if (k + 1) % 100 == 0:
+        rows = scan_breakouts_one(g, start)
+        all_rows.extend(rows)
+        if shard_dir and (k + 1) % shard_size == 0:
+            shard = shard_dir / f"shard_{k // shard_size:04d}.parquet"
+            pl.DataFrame(rows).write_parquet(shard)
+            print(f"  {k+1}/{len(syms)}, 事件 {len(all_rows)}, "
+                  f"{time.time()-t0:.0f}s → {shard.name}", flush=True)
+        elif (k + 1) % 100 == 0:
             print(f"  {k+1}/{len(syms)}, breakout 事件 {len(all_rows)}, "
                   f"{time.time()-t0:.0f}s", flush=True)
 

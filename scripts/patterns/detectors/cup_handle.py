@@ -49,8 +49,12 @@ def detect_cup_handle(
 
     best: PatternHit | None = None
     nh = len(pivot_highs)
-    for a in range(nh - 2, -1, -1):
-        for b in range(a + 1, nh):
+    # 性能: 杯带柄是"最近形成"的形态, 只检查右肩在最近 max_recent 个枢轴高点内的组合,
+    # 避免 O(nh²) 组合 × 每日回溯 × 全市场造成 O(n³) 耗时。
+    max_recent = 8
+    start_a = max(0, nh - max_recent - 1)
+    for a in range(nh - 2, start_a - 1, -1):
+        for b in range(a + 1, min(nh, a + max_recent)):
             iL, iR = pivot_highs[a], pivot_highs[b]
             width = iR - iL
             if width < min_width:

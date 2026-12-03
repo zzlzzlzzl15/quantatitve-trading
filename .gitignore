@@ -44,3 +44,4 @@ reports/backtest_small_cap/
 # ===== 形态引擎/板块数据 (v1.1) =====
 data/sector_index/
 reports/market_regime/regime_daily.csv
+reports/daily_picks/stocks_*.parquet

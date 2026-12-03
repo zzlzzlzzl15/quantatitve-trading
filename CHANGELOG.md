@@ -2,6 +2,76 @@
 
 本项目版本号语义：主版本.功能版本.修订号。
 
+## v1.1.0（2026-12-03）
+
+「形态引擎 v2 + 面板内形态扫描」。在 v1.0.0 的数据底座上,
+把日本蜡烛图经典形态做成**可检验、可交易、可在面板里直接看**的模块。
+
+### 一、形态引擎 v2（颈线理论 + 尺度自适应）
+
+- 新增 [scripts/patterns/](scripts/patterns/)：完整的形态识别与突破回溯引擎。
+  - `pivots.py` —— 枢轴点引擎。`confirmed_at = pivot_at + right`,
+    **确认滞后于枢轴本身**, 这是全链路"无未来数据"的地基。
+  - `geometry.py` —— 颈线拟合、对称性、圆弧拟合优度、量能分布、ATR 序列。
+  - `detectors/` —— 双底/三尊底/头肩(倒头肩)/杯状带柄/潜伏底/圆弧底/突破。
+  - `breakout.py` —— 颈线突破检测, 按 **minor / major / grand** 三级规模
+    各自使用独立枢轴窗口 (2/3, 3/5, 5/8)。
+- **尺度自适应 (ATR)**: 形态高度一致性判据改用 `|p1-p2| < 4×ATR`、
+  深度判据改用 `≥ 0.5×ATR`, 随标的波动率自动缩放。
+  这是本次最关键的一步 —— 它把 **minor 级双底从"无信息"翻转为"显著正向"**。
+- **无未来数据**: T 信号 / T+1 开盘成交; 枢轴确认滞后; 事件按突破日去重;
+  涨跌停不可成交; 退市核销。
+
+### 二、事件检验与评分卡
+
+- [scripts/patterns/validate_breakouts.py](scripts/patterns/validate_breakouts.py)：
+  板块层 **22,987 个颈线突破事件**的事件研究 (相对全市场等权基准,
+  5/10/20 日期限, 含双边成本 0.31%)。
+- [scripts/patterns/signal_scorecard.py](scripts/patterns/signal_scorecard.py)：
+  **经检验的 (形态 × 级别) 白名单唯一来源**。
+  - 有效买入: (三尊底,major) t=+4.12 / (双底,minor) t=+3.13 / (双底,major) t=+2.24
+  - 硬过滤回避: (三重顶,minor) t=-6.75 / (双顶,grand) t=-6.50 /
+    (双顶,major) t=-4.61 / (双顶,minor) t=-3.61 / (三重顶,grand) t=-2.50
+  - 明确无效: 杯状带柄全部级别 (major 20日 -0.44%, t=-4.30)
+- 结论: **有效性强烈依赖 (形态 × 级别) 组合**, 按形态一刀切会全错。
+- 个股层 510,335 个事件检验: 圆弧底 +1.09% (t=+7.54) 保留;
+  双顶 -0.20% (t=-4.64) 回避; 潜伏底 -0.87% (t=-3.39) 剔除;
+  杯状带柄/双底/三尊底无信息。
+- 指数层形态检验: **负面结论, 不接入状态机** (18 组检验全部 |t|<2.35,
+  且 83% 与既有状态重合)。
+
+### 三、面板内「形态扫描」功能页
+
+- 新增 TSP 自定义页 `frontend/src/custom/pattern-scan/`：
+  左侧导航「形态扫描」, 路由 `/pattern-scan`。
+  - 数据来自 ext-data 表 `ext_pattern_scan`
+    (由 [export_to_tsp_extdata.py](scripts/patterns/export_to_tsp_extdata.py) 生成)。
+  - **「验证」列**: 逐行标注 已验证 / 未验证, 与评分卡白名单一致。
+  - **「仅已验证信号」开关默认开启**, 避免用户拿未检验的形态当决策依据。
+  - 买入候选 / 回避双页签, 级别筛选, 放量确认筛选, 颈线/突破价/形态高度/量比明细。
+- 单元测试 4 例 (vitest), 覆盖 已验证/未验证 两类数据与筛选联动。
+
+### 四、性能
+
+- 形态回溯提速 **5-8 倍** (单板块 5.7s → 0.7-1.4s; 全市场 68min → ~7min)。
+  - 圆弧拟合降采样 (≤40 点); ATR 预计算后传入检测器;
+    只在**出现新枢轴的日子**做检测 (而非每日全量重扫)。
+- 个股回溯支持**分片落盘 + 断点续跑** (`--shard-dir/--resume`),
+  避免长任务中断丢失进度。
+
+### 五、文档
+
+- [docs/PATTERN_V2_BREAKOUT_VALIDATION.md](docs/PATTERN_V2_BREAKOUT_VALIDATION.md)
+  —— 颈线突破检验报告 (含尺度自适应带来的结论翻转对照)。
+- [docs/PATTERN_V2_NECKLINE_DESIGN.md](docs/PATTERN_V2_NECKLINE_DESIGN.md) —— 颈线理论设计。
+- [docs/PATTERN_OPEN_SOURCE_SURVEY.md](docs/PATTERN_OPEN_SOURCE_SURVEY.md)
+  —— GitHub 开源形态识别项目调研 (stock-pattern / precise-patterns / pt-lib)。
+  借鉴其 ATR 尺度判据与多周期枢轴思路, **代码全部自实现**, 未复制 GPL 源码。
+- [docs/SECTOR_BREAKOUT_STRATEGY_REQ.md](docs/SECTOR_BREAKOUT_STRATEGY_REQ.md)
+  —— 三层策略框架需求 (大盘状态机 → 板块筛选 → 个股精选)。
+
+---
+
 ## v1.0.0（2026-11-30）
 
 首个正式版本。围绕「本地免费数据 → 面板集成 → 小资金可执行策略 → 严格无未来函数回测」

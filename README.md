@@ -3,13 +3,13 @@
 个人 A 股 / 国内商品期货**量化研究与交易工作台**。围绕「本地免费数据 → 面板集成 →
 策略研究 → 严格无未来函数回测」的完整闭环构建，面向 **10 万元级小资金**的真实可执行性。
 
-> 当前版本：**v1.0.0**（2026-11-30），更新内容见 [CHANGELOG.md](CHANGELOG.md)。
+> 当前版本：**v1.1.0**（2026-12-03），更新内容见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
 ## 这是什么
 
-一个本地化的量化研究环境，包含四部分：
+一个本地化的量化研究环境，包含五部分：
 
 1. **数据底座**：全历史全 A 日线（含退市股，防幸存者偏差）、财务三表+指标、除权因子、
    期货主力连续数据；通过免费接口 + 官方数据源落盘，不依赖昂贵的数据订阅。
@@ -17,7 +17,9 @@
    K线、实时行情、五档盘口、分钟数据、异动监控、概念板块、回测与策略管理。
 3. **免费行情适配**：用新浪/腾讯免费行情为面板补齐实时、五档、分钟、全量分钟四项盘中数据，
    零 API Key，开机自启。
-4. **策略研究与回测**：期货趋势/基差策略、qlib 机器学习实验、A 股截面轮动与小市值研究，
+4. **形态引擎 v2**：日本蜡烛图经典形态（双底/三尊底/头肩/杯状带柄/潜伏底/圆弧底）识别 →
+   颈线放量突破 → 事件研究 → **按 (形态 × 级别) 裁定**；可直接在面板内「形态扫描」页查看。
+5. **策略研究与回测**：期货趋势/基差策略、qlib 机器学习实验、A 股截面轮动与小市值研究，
    全部经过统一的成交口径与防未来函数审计。
 
 ## 目录结构
@@ -28,7 +30,9 @@ quantatitve-trading/
 │   ├── tick-stock-panel/   # TSP 行情/回测面板 (vendored, 含本地数据与自定义源配置)
 │   └── QuantMind/          # QuantMind 桌面量化平台 (vendored)
 ├── scripts/
+│   ├── patterns/           # 形态引擎 v2: 枢轴/几何/检测器/突破/事件检验/评分卡
 │   ├── market_adapter/     # 免费行情 HTTP 适配服务 + launchd 自启 + 日K自动同步
+│   ├── market_regime.py    # 大盘三指数共振状态机 (S1-S6)
 │   ├── stock_rotation_backtest.py   # A股严格无未来函数回测引擎
 │   ├── fetch_akshare_data.py        # akshare 全历史日线采集
 │   ├── import_akshare_to_tsp.py     # 导入 TSP parquet
@@ -58,6 +62,35 @@ quantatitve-trading/
   [STOCK_ROTATION_BACKTEST.md](STOCK_ROTATION_BACKTEST.md)。
 - **幸存者偏差警示**：早期 qlib ML 实验（累计 +989%）使用了**当前指数成分股快照**，
   属于未来数据，不能直接采信；这也是本项目转向全历史含退市股票池的原因。
+- **形态突破（板块层，22,987 个颈线突破事件）**：买点必须是**颈线放量突破日**，
+  而不是"形态成立日"——后者 alpha 为负。
+  **有效性强烈依赖 (形态 × 级别) 组合**，按形态一刀切会全错：
+  - 可用：(三尊底, major) 10日超额 +0.59% (t=+4.12)、(双底, minor) +0.42% (t=+3.13)
+  - 硬过滤：(三重顶, minor) -1.69% (t=-6.75)、(双顶, grand) -1.14% (t=-6.50)
+  - 明确无效：杯状带柄（全部级别，major 20日 t=-4.30）
+  - **尺度自适应是关键**：接入 ATR 判据后 (双底, minor) 从"无信息"翻转为显著正向；
+    固定百分比阈值在不同波动率标的上失真，检验结论不可信。
+  - 详见 [docs/PATTERN_V2_BREAKOUT_VALIDATION.md](docs/PATTERN_V2_BREAKOUT_VALIDATION.md)。
+- **指数层形态**：18 组检验全部 |t|<2.35，且 83% 与既有状态重合 → **负面结论，不接入状态机**。
+
+## 形态引擎 v2 怎么用
+
+```bash
+# 1) 板块形态突破回溯 (多级别 + ATR 尺度自适应)
+.venv/bin/python scripts/patterns/backtest_breakouts.py --scope sector
+
+# 2) 事件研究: 相对全市场等权基准的超额收益与 t 值
+.venv/bin/python scripts/patterns/validate_breakouts.py
+
+# 3) 看裁定后的白名单
+.venv/bin/python scripts/patterns/signal_scorecard.py
+
+# 4) 导出到面板, 然后在 TSP 里打开「形态扫描」页
+.venv/bin/python scripts/patterns/export_to_tsp_extdata.py
+```
+
+面板页面会**逐行标注该 (形态 × 级别) 是否已被统计验证**，并默认只显示已验证信号，
+避免拿未检验的形态当决策依据。
 
 ## 防未来数据纪律
 

@@ -39,6 +39,7 @@ const SCALE_CN: Record<string, string> = {
 const VERIFIED_BUY = new Set(['三尊底|major', '双底|minor', '双底|major'])
 const VERIFIED_AVOID = new Set([
   '三重顶|minor', '双顶|grand', '双顶|major', '双顶|minor', '三重顶|grand',
+  '倒头肩(反马鞍)|major',
 ])
 
 function num(v: unknown): number {

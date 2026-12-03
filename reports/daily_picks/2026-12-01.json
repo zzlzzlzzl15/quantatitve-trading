@@ -1,0 +1,92 @@
+{
+  "date": "2026-12-01",
+  "regime": {
+    "date": "2026-12-01",
+    "state": "S2_缩量见底",
+    "pos_cap": 0.3,
+    "style": "cyb",
+    "note": "有指数仍在下跌，短板降级",
+    "sh_state": "S2_缩量见底",
+    "sz_state": "S2_缩量见底",
+    "cyb_state": "S1_下跌中"
+  },
+  "playbook": {
+    "play": "反弹",
+    "note": "小仓位试错做超跌反弹，30% 以内"
+  },
+  "card": "反弹卡",
+  "candidates": [
+    {
+      "symbol": "884009.TI",
+      "name": "果蔬加工",
+      "tag": "industry",
+      "rally_score": 92.42,
+      "breakout_score": 68.49,
+      "pattern_score": 0.0,
+      "dd120": 0.2812,
+      "vol_ratio20": 0.585,
+      "rel_mom20": -0.0872,
+      "mom5": 0.0513,
+      "patterns": "",
+      "descriptive": ""
+    },
+    {
+      "symbol": "884211.TI",
+      "name": "有机硅",
+      "tag": "industry",
+      "rally_score": 91.66,
+      "breakout_score": 74.5,
+      "pattern_score": 0.0,
+      "dd120": 0.3388,
+      "vol_ratio20": 0.639,
+      "rel_mom20": -0.0145,
+      "mom5": 0.0423,
+      "patterns": "",
+      "descriptive": ""
+    },
+    {
+      "symbol": "884003.TI",
+      "name": "其他种植业",
+      "tag": "industry",
+      "rally_score": 90.37,
+      "breakout_score": 68.46,
+      "pattern_score": 0.0,
+      "dd120": 0.3593,
+      "vol_ratio20": 0.66,
+      "rel_mom20": -0.049,
+      "mom5": 0.0474,
+      "patterns": "",
+      "descriptive": ""
+    },
+    {
+      "symbol": "884004.TI",
+      "name": "林业",
+      "tag": "industry",
+      "rally_score": 89.69,
+      "breakout_score": 67.98,
+      "pattern_score": 0.0,
+      "dd120": 0.303,
+      "vol_ratio20": 0.672,
+      "rel_mom20": -0.1043,
+      "mom5": 0.0307,
+      "patterns": "",
+      "descriptive": ""
+    },
+    {
+      "symbol": "884051.TI",
+      "name": "炭黑",
+      "tag": "industry",
+      "rally_score": 89.34,
+      "breakout_score": 68.99,
+      "pattern_score": 0.0,
+      "dd120": 0.22,
+      "vol_ratio20": 0.498,
+      "rel_mom20": -0.0466,
+      "mom5": 0.0447,
+      "patterns": "",
+      "descriptive": ""
+    }
+  ],
+  "avoid": [],
+  "market_mom20": 0.0
+}

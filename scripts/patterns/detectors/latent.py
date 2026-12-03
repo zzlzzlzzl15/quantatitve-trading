@@ -150,8 +150,15 @@ def detect_rounding(
     min_drop: float = 0.20,
     r2_threshold: float = 0.80,
     vol_shrink: float = 0.75,
+    check_volume: bool = True,
 ) -> PatternHit:
-    """识别圆弧底 / 圆弧顶 (长周期圆弧形反转)。"""
+    """识别圆弧底 / 圆弧顶 (长周期圆弧形反转)。
+
+    check_volume: 是否启用量能萎缩判据。
+        - 板块/个股: True (底部的量能萎缩是特征之一);
+        - **指数: False** —— 指数成交量是成分股成交量汇总, 底部放量期反而放大,
+          该判据在指数上系统性失效 (实测: 287 个几何上合格的片段被量能判据全部挡掉)。
+    """
     hit = PatternHit(key=key)
     n = len(closes)
     if n < lookback + 10:
@@ -190,7 +197,7 @@ def detect_rounding(
         return hit
 
     # 量能: 前期放量 → 后期萎缩 (底部) / 前期缩量 → 后期放量 (顶部)
-    if volumes:
+    if volumes and check_volume:
         v_pre = _median(volumes[max(0, n - 2 * lookback):n - lookback])
         v_seg = _median(volumes[n - lookback:])
         if v_pre > 0 and v_seg > v_pre * vol_shrink:

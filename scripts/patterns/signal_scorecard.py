@@ -3,24 +3,28 @@
 **重要**: 有效性强烈依赖"形态 + 级别"的组合, 不能按形态一刀切。
 本模块是 P5/P6 检验结果的固化产物, 是打分卡**唯一**的形态白名单来源。
 
-检验口径 (板块层, 23,487+ 突破事件, T+1 开盘买入, 含成本, 相对全市场等权基准):
+检验口径 (板块层, 22,987 突破事件 —— **多级别枢轴窗口 + ATR 尺度自适应**版本,
+          T+1 开盘买入, 含成本, 相对全市场等权基准):
   相对基准的超额收益 (ex) 与 t 值; |t| > 2 视为显著。
 
-| 方向 | 形态 | 级别 | n | ex5 | t5 | ex10 | t10 | ex20 | t20 | 裁定 |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| bottom | triple_bottom | major | 1464 | +0.58% | +5.56 | +0.95% | +6.45 | +1.18% | +5.82 | ✅ 保留 |
-| bottom | cup_handle | minor | 183 | +0.68% | +2.01 | +0.80% | +1.89 | +0.56% | +1.01 | ⚠️ 样本少, 观察 |
-| bottom | triple_bottom | grand | 3099 | +0.12% | +2.20 | -0.02% | -0.23 | -0.08% | -0.81 | ❌ 无效 |
-| bottom | cup_handle | major | 4346 | +0.12% | +2.09 | +0.03% | +0.45 | -0.38% | -3.88 | ❌ 长持有转负 |
-| bottom | double_bottom | minor | 1862 | -0.02% | -0.24 | +0.04% | +0.28 | +0.18% | +1.01 | ❌ 无效 |
-| bottom | double_bottom | major | 2195 | -0.08% | -0.98 | -0.11% | -1.01 | -0.05% | -0.38 | ❌ 无效 |
-| top | double_top | grand | 161 | -0.96% | -4.25 | -1.51% | -5.48 | -1.24% | -4.07 | ✅ 回避 |
-| top | triple_top | grand | 3342 | -0.21% | -4.90 | -0.23% | -3.68 | -0.60% | -7.36 | ✅ 回避 |
-| top | double_top | minor | 1657 | +0.07% | +0.96 | -0.27% | -2.60 | +0.03% | +0.18 | ❌ 20日无效 |
-| top | triple_top | major | 1286 | +0.02% | +0.18 | +0.02% | +0.14 | -0.10% | -0.63 | ❌ 无效 |
-| top | triple_top | minor | 113 | -0.39% | -0.95 | -0.19% | -0.39 | -0.44% | -0.66 | ❌ 无效 |
-| top | inverse_head_shoulders | major | 373 | -0.22% | -1.76 | -0.37% | -2.34 | -0.39% | -1.68 | ⚠️ 弱回避 |
-| bottom | triple_bottom | minor | 144 | -0.32% | -1.05 | -0.51% | -1.24 | -0.30% | -0.45 | ❌ 无效 |
+| 方向 | 形态 | 级别 | n | ex10 | t10 | ex20 | t20 | 裁定 |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| bottom | triple_bottom | major | 1345 | +0.59% | +4.12 | +0.81% | +3.88 | ✅ 保留 |
+| bottom | double_bottom | minor | 2033 | +0.42% | +3.13 | +0.43% | +2.52 | ✅ 保留 |
+| bottom | double_bottom | major | 2161 | +0.27% | +2.24 | +0.26% | +1.83 | ⚠️ 弱正向 |
+| bottom | cup_handle | grand | 2021 | -0.02% | -0.19 | +0.13% | +0.89 | ❌ 无效 |
+| bottom | cup_handle | major | 3998 | -0.03% | -0.38 | -0.44% | -4.30 | ❌ 长持有显著负 |
+| bottom | triple_bottom | grand | 1997 | -0.06% | -0.68 | -0.19% | -1.51 | ❌ 无效 |
+| bottom | triple_bottom | minor | 318 | -0.13% | -0.39 | -0.51% | -1.10 | ❌ 无效 |
+| top | triple_top | minor | 372 | -1.69% | -6.75 | -1.12% | -4.02 | ✅ 回避 |
+| top | double_top | grand | 524 | -1.14% | -6.50 | -0.57% | -2.88 | ✅ 回避 |
+| top | double_top | major | 1903 | -0.42% | -4.61 | -0.11% | -0.88 | ✅ 回避(10日) |
+| top | double_top | minor | 1915 | -0.35% | -3.61 | +0.04% | +0.31 | ✅ 回避(10日) |
+| top | triple_top | grand | 2105 | -0.09% | -1.17 | -0.26% | -2.50 | ✅ 回避(20日) |
+| top | triple_top | major | 1226 | -0.22% | -1.72 | -0.23% | -1.47 | ❌ 不显著 |
+
+**尺度自适应的价值**: 接入 ATR 尺度判据后, **minor 级双底从无效变为显著正向** (t=+3.13),
+说明此前"双底无效"的结论部分源于固定百分比阈值在不同波动率标的上失真。
 
 用法:
   from scripts.patterns.signal_scorecard import is_valid_signal, is_avoid_signal
@@ -32,27 +36,29 @@ from __future__ import annotations
 # 有效正向信号 (底部形态): (形态, 级别) → 权重分
 VALID_BUY_SIGNALS: dict[tuple[str, str], float] = {
     ("triple_bottom", "major"): 40.0,
-    ("cup_handle", "minor"): 25.0,      # 样本少, 权重低
+    ("double_bottom", "minor"): 30.0,
+    ("double_bottom", "major"): 15.0,   # 弱正向
 }
 
 # 回避信号 (顶部形态): 命中即从候选池剔除
 AVOID_SIGNALS: frozenset[tuple[str, str]] = frozenset({
+    ("triple_top", "minor"),
     ("double_top", "grand"),
+    ("double_top", "major"),
+    ("double_top", "minor"),
     ("triple_top", "grand"),
     ("inverse_head_shoulders", "major"),   # 弱回避
 })
 
 # 已检验但无效的组合 —— 显式记录, 防止有人"顺手"把它们加回打分卡
 INVALID_SIGNALS: dict[tuple[str, str], str] = {
-    ("triple_bottom", "grand"): "20日超额 -0.08% (t=-0.81)",
-    ("triple_bottom", "minor"): "20日超额 -0.30% (t=-0.45)",
-    ("cup_handle", "major"): "20日超额 -0.38% (t=-3.88)",
-    ("double_bottom", "minor"): "20日超额 +0.18% (t=+1.01) 不显著",
-    ("double_bottom", "major"): "20日超额 -0.05% (t=-0.38)",
-    ("double_top", "minor"): "20日超额 +0.03% (t=+0.18)",
-    ("double_top", "major"): "20日超额 +0.38% (t=+0.18) 不显著",
-    ("triple_top", "major"): "20日超额 -0.10% (t=-0.63)",
-    ("triple_top", "minor"): "20日超额 -0.44% (t=-0.66)",
+    ("triple_bottom", "grand"): "20日超额 -0.19% (t=-1.51)",
+    ("triple_bottom", "minor"): "20日超额 -0.51% (t=-1.10)",
+    ("cup_handle", "major"): "20日超额 -0.44% (t=-4.30) 显著负",
+    ("cup_handle", "grand"): "20日超额 +0.13% (t=+0.89) 不显著",
+    ("cup_handle", "minor"): "20日超额 -0.80% (t=-3.33) 显著负",
+    ("double_bottom", "grand"): "20日超额 -0.45% (t=-1.54)",
+    ("triple_top", "major"): "20日超额 -0.23% (t=-1.47) 不显著",
 }
 
 

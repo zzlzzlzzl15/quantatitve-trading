@@ -6,8 +6,13 @@
  * 判据与检验: docs/PATTERN_V2_BREAKOUT_VALIDATION.md
  *
  * 两类信号:
- *   买入候选 — 底部形态 (双底/头肩底/三尊底/杯状带柄) 放量突破颈线, 短线 5-10 日
- *   回避     — 顶部形态 (双顶/倒头肩/三重顶) 放量跌破颈线
+ *   买入候选 — 底部形态放量突破颈线, 短线 5-10 日
+ *   回避     — 顶部形态放量跌破颈线
+ *
+ * ⚠️ 有效性**强烈依赖 (形态 × 级别) 组合** —— 经 22,987 个事件实证:
+ *   已验证正向: (三尊底,major) t=+4.12 / (双底,minor) t=+3.13 / (双底,major) t=+2.24
+ *   已验证回避: (三重顶,minor) t=-6.75 / (双顶,grand) t=-6.50 / (双顶,major|minor) t=-4.61|-3.61
+ *   未验证   : 杯状带柄(全部级别) 等 —— 标注为"未验证", 不应单独作为决策依据
  */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -27,6 +32,15 @@ const SCALE_CN: Record<string, string> = {
   grand: '大形态',
 }
 
+/**
+ * 已验证的 (形态, 级别) 组合白名单 —— 与 scripts/patterns/signal_scorecard.py 保持一致。
+ * 键为 `${形态}|${级别}`。
+ */
+const VERIFIED_BUY = new Set(['三尊底|major', '双底|minor', '双底|major'])
+const VERIFIED_AVOID = new Set([
+  '三重顶|minor', '双顶|grand', '双顶|major', '双顶|minor', '三重顶|grand',
+])
+
 function num(v: unknown): number {
   const n = typeof v === 'number' ? v : Number(v)
   return Number.isFinite(n) ? n : 0
@@ -36,6 +50,7 @@ export function PatternScan() {
   const [tab, setTab] = useState<'buy' | 'avoid'>('buy')
   const [onlyVolume, setOnlyVolume] = useState(true)
   const [scaleFilter, setScaleFilter] = useState<string>('all')
+  const [onlyVerified, setOnlyVerified] = useState(true)
 
   const query = useQuery({
     queryKey: QK.extDataRows(TABLE_ID, undefined, 2000),
@@ -47,6 +62,11 @@ export function PatternScan() {
     return data?.rows ?? []
   }, [query.data])
 
+  const isVerified = (r: Row): boolean => {
+    const key = `${String(r['形态'] ?? '')}|${String(r['级别'] ?? '')}`
+    return tab === 'buy' ? VERIFIED_BUY.has(key) : VERIFIED_AVOID.has(key)
+  }
+
   const filtered = useMemo(() => {
     return rows.filter((r) => {
       const dir = String(r['方向'] ?? '')
@@ -54,12 +74,17 @@ export function PatternScan() {
       if (tab === 'avoid' && dir !== '回避') return false
       if (onlyVolume && r['放量确认'] !== true) return false
       if (scaleFilter !== 'all' && String(r['级别'] ?? '') !== scaleFilter) return false
+      if (onlyVerified && !isVerified(r)) return false
       return true
     })
-  }, [rows, tab, onlyVolume, scaleFilter])
+  }, [rows, tab, onlyVolume, scaleFilter, onlyVerified])
 
-  const buyCount = rows.filter((r) => r['方向'] === '买入候选').length
-  const avoidCount = rows.filter((r) => r['方向'] === '回避').length
+  const verifiedCount = rows.filter(
+    (r) => (tab === 'buy' ? r['方向'] === '买入候选' : r['方向'] === '回避') && isVerified(r),
+  ).length
+  const totalCount = rows.filter(
+    (r) => (tab === 'buy' ? r['方向'] === '买入候选' : r['方向'] === '回避'),
+  ).length
 
   return (
     <div className="flex flex-col gap-4 p-4">
@@ -91,7 +116,7 @@ export function PatternScan() {
           >
             <TrendingUp className="h-3.5 w-3.5 text-bull" />
             买入候选
-            <span className="tabular-nums">{buyCount}</span>
+            <span className="tabular-nums">{verifiedCount}</span>
           </button>
           <button
             type="button"
@@ -103,7 +128,7 @@ export function PatternScan() {
           >
             <TrendingDown className="h-3.5 w-3.5 text-bear" />
             回避
-            <span className="tabular-nums">{avoidCount}</span>
+            <span className="tabular-nums">{verifiedCount}</span>
           </button>
         </div>
 
@@ -115,6 +140,16 @@ export function PatternScan() {
             className="h-3.5 w-3.5 accent-accent"
           />
           仅放量确认
+        </label>
+
+        <label className="inline-flex h-8 items-center gap-1.5 rounded-btn bg-elevated px-2.5 text-xs text-secondary">
+          <input
+            type="checkbox"
+            checked={onlyVerified}
+            onChange={(e) => setOnlyVerified(e.target.checked)}
+            className="h-3.5 w-3.5 accent-accent"
+          />
+          仅已验证信号
         </label>
 
         <select
@@ -129,7 +164,7 @@ export function PatternScan() {
         </select>
 
         <span className="text-xs text-muted">
-          共 {filtered.length} 条 · 检验: 放量突破 5日超额 +0.11% (t=+3.74)
+          已验证 {verifiedCount} / 共 {totalCount} 条 · 检验: (三尊底,major) t=+4.12 / (三重顶,minor) t=-6.75
         </span>
       </div>
 
@@ -140,6 +175,7 @@ export function PatternScan() {
               <th className="px-3 py-2 text-left font-medium">名称</th>
               <th className="px-3 py-2 text-left font-medium">形态</th>
               <th className="px-3 py-2 text-left font-medium">级别</th>
+              <th className="px-3 py-2 text-left font-medium">验证</th>
               <th className="px-3 py-2 text-left font-medium">突破日</th>
               <th className="px-3 py-2 text-right font-medium">颈线</th>
               <th className="px-3 py-2 text-right font-medium">突破价</th>
@@ -159,6 +195,13 @@ export function PatternScan() {
                 <td className="px-3 py-1.5 text-muted">
                   {SCALE_CN[String(r['级别'])] ?? String(r['级别'])}
                 </td>
+                <td className="px-3 py-1.5">
+                  {isVerified(r) ? (
+                    <span className={tab === 'buy' ? 'text-bull' : 'text-bear'}>已验证</span>
+                  ) : (
+                    <span className="text-muted">未验证</span>
+                  )}
+                </td>
                 <td className="px-3 py-1.5 text-muted">{String(r['突破日'])}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{num(r['颈线']).toFixed(2)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{num(r['突破价']).toFixed(2)}</td>
@@ -175,7 +218,7 @@ export function PatternScan() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-3 py-6 text-center text-muted">
+                <td colSpan={10} className="px-3 py-6 text-center text-muted">
                   {query.isLoading ? '加载中…' : '暂无符合条件的形态突破'}
                 </td>
               </tr>
@@ -186,7 +229,10 @@ export function PatternScan() {
 
       <p className="text-xs text-muted">
         买点为颈线放量突破日 (T) 的 T+1 开盘, 持有 5~10 日。
-        形态只作为状态标记, 真正触发信号是「放量突破颈线」这一资金行为。
+        <span className="text-foreground">有效性强烈依赖 (形态 × 级别) 组合</span>:
+        已验证正向 (三尊底,major) t=+4.12 / (双底,minor) t=+3.13;
+        已验证回避 (三重顶,minor) t=-6.75 / (双顶,grand) t=-6.50。
+        「未验证」的组合无统计支撑, 不应单独作为决策依据。
         检验与口径见 docs/PATTERN_V2_BREAKOUT_VALIDATION.md。
       </p>
     </div>

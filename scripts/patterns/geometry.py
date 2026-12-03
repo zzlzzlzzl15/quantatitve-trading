@@ -203,6 +203,48 @@ def safe_div(a: float, b: float, default: float = 0.0) -> float:
     return a / b if abs(b) > 1e-12 else default
 
 
+def true_range(high: float, low: float, prev_close: float) -> float:
+    """真实波幅 TR = max(H-L, |H-PC|, |L-PC|)。"""
+    return max(high - low, abs(high - prev_close), abs(low - prev_close))
+
+
+def atr_series(highs: list[float], lows: list[float], closes: list[float],
+               window: int = 15) -> list[float]:
+    """ATR (平均真实波幅)。用于**尺度自适应**判据:
+    "两底价差 < 4×ATR" 比固定百分比更能刻画形态的紧凑度。
+    """
+    n = len(closes)
+    out = [0.0] * n
+    if n == 0:
+        return out
+    trs = []
+    for i in range(n):
+        pc = closes[i - 1] if i > 0 else closes[i]
+        trs.append(true_range(highs[i], lows[i], pc))
+    for i in range(n):
+        lo = max(0, i - window + 1)
+        out[i] = sum(trs[lo:i + 1]) / (i - lo + 1)
+    return out
+
+
+def avg_bar_length(highs: list[float], lows: list[float], window: int = 60) -> float:
+    """K线全幅 (High-Low) 的中位数, 作为形态尺度的基准。
+
+    参考 stock-pattern 的做法: 形态各点之间的距离/高度用"平均K线长度"衡量,
+    而不是用价格的百分比 —— 这样同一套阈值可以适配不同价位与波动率的标的。
+    """
+    n = len(highs)
+    if n == 0:
+        return 0.0
+    lo = max(0, n - window)
+    widths = sorted(highs[i] - lows[i] for i in range(lo, n))
+    m = len(widths)
+    if m == 0:
+        return 0.0
+    mid = m // 2
+    return widths[mid] if m % 2 else (widths[mid - 1] + widths[mid]) / 2.0
+
+
 def approx_equal(a: float, b: float, tol: float = 0.05) -> bool:
     """近似相等 (相对误差 <= tol)。"""
     base = max(abs(a), abs(b))

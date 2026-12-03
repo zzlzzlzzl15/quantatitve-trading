@@ -45,3 +45,6 @@ reports/backtest_small_cap/
 data/sector_index/
 reports/market_regime/regime_daily.csv
 reports/daily_picks/stocks_*.parquet
+
+# ===== 开源参考项目 (仅本地研读, GPL 等许可, 不入库) =====
+external/refs/

@@ -39,12 +39,22 @@ def detect_double(
     max_neckline_slope: float = 0.012,   # 颈线相对斜率上限
     confirm_days: int = 3,
     max_age_bars: int = 15,
+    use_scale_adaptive: bool = True,
+    pivot_confirmed: list[int] | None = None,
 ) -> PatternHit:
     """在给定的枢轴点序列上识别双底/双顶。
 
     pivot_lows / pivot_highs: 枢轴点索引 (已按时间排序)。
     max_age_bars: 第二个极值点距序列末端的最大根数 —— 只报告"最近形成"的形态,
                   避免在整段历史中任意匹配导致几乎每个序列都命中。
+    pivot_confirmed: 与 pivot_lows/pivot_highs 一一对应的**确认位置**
+                (枢轴点需右侧 right 根才确认)。提供它时, "最近形成" 用确认位置判定,
+                而不是枢轴点自身位置 —— 否则长窗口下老枢轴点会被误判成"刚形成"
+                (实测: 119 根跨度的形态被判成 minor 且连续 4 天重复命中)。
+
+    尺度自适应 (use_scale_adaptive, 参考 stock-pattern 的做法):
+      固定百分比阈值在不同价位/波动率的标的上含义完全不同, 导致大量误报。
+      改用相对尺度: 两极值点价差 < 4×ATR, 且形态高度不得 < 0.5×ATR (否则只是噪声)。
     """
     hit = PatternHit(key=key)
     is_bottom = key == DOUBLE_BOTTOM
@@ -53,20 +63,42 @@ def detect_double(
         return hit
     n_bars = len(closes)
 
+    # 尺度基准
+    atr = G.atr_series(highs, lows, closes, window=15)
+    atr_now = atr[-1] if atr else 0.0
+    bar_len = G.avg_bar_length(highs, lows, window=60) if use_scale_adaptive else 0.0
+    vols: list[float] = []
+
     best: PatternHit | None = None
     # pivots 按时间升序; 取 idx1 < idx2 (前一个/后一个枢轴点)
     n = len(pivots)
+    n_bars = len(closes)
     for j in range(n - 2, -1, -1):
         idx1 = pivots[j]
+        if idx1 < 0 or idx1 >= n_bars:
+            continue
         for i in range(j + 1, min(n, j + 7)):
             idx2 = pivots[i]
+            if idx2 < 0 or idx2 >= n_bars:
+                continue
             span = idx2 - idx1
             if span < min_span:
                 continue
             if span > max_span:
                 break
-            # 只接受最近形成的形态 (第二极值点接近末端)
-            if n_bars - 1 - idx2 > max_age_bars:
+            # 只接受最近形成的形态。
+            # 判定依据: **整个形态**必须靠近窗口末端 —— 双底的两个底都要近,
+            # 否则"119 根前的底1 + 5 根前的底2"会被当成刚形成的形态 (实测 bug)。
+            # 用确认位置(确认日才是形态成立日)比用枢轴点位置更准。
+            if pivot_confirmed:
+                age_ref = pivot_confirmed[i]
+            else:
+                age_ref = idx2
+            if n_bars - 1 - age_ref > max_age_bars:
+                continue
+            # 形态起点(第一个极值)也必须在 max_age_bars 之内
+            age_ref1 = (pivot_confirmed[j] if pivot_confirmed else idx1)
+            if n_bars - 1 - age_ref1 > max_age_bars + max_span:
                 continue
 
             p1 = lows[idx1] if is_bottom else highs[idx1]
@@ -76,6 +108,18 @@ def detect_double(
             # 价差
             diff = abs(p1 - p2) / max(p1, p2)
             if diff > price_tol:
+                continue
+
+            # ── 尺度自适应判据 (参考 stock-pattern) ──
+            scale_ok = True
+            if use_scale_adaptive and atr_now > 0:
+                # 1) 两极值点高度差 < 4×ATR (比固定百分比更贴合形态紧凑度)
+                if abs(p1 - p2) > atr_now * 4:
+                    scale_ok = False
+                # 2) 形态高度相对 ATR 不得过小 (否则只是噪声波动, 不是形态)
+                if abs(p1 - p2) < atr_now * 0.5:
+                    scale_ok = False
+            if not scale_ok:
                 continue
 
             # 中间的反向极值 (底之间的反弹高点 / 顶之间的回撤低点)
@@ -99,6 +143,23 @@ def detect_double(
                 base_val = min(p1, p2)
             if rebound < min_rebound:
                 continue
+
+            # ── 结构有效性 (参考 stock-pattern 的 b > max(a,c) 与 b > d > c) ──
+            # 中间极值必须显著高于/低于两极值 (已经是 neckline, 这里再要求它不"贴着"底)
+            if is_bottom:
+                # 中间反弹高点必须高于两底 —— neckline 已在其上, 这里要求它不低于最高底
+                if neck_val < base_val:
+                    continue
+                # 末端价必须高于第二个底 (形态未被向下破坏, 否则是继续下跌不是筑底)
+                tail = closes[-1]
+                if tail < p2:
+                    continue
+            else:
+                if neck_val > base_val:
+                    continue
+                tail = closes[-1]
+                if tail > p2:
+                    continue
 
             # 颈线水平度: 用中间极值与形态另一端的高/低点连线 (双底: 中间高点→第二底上方的肩)
             # 简化: 以两极值点 (idx1 的高, idx2 的高) 连线为参考颈线, 只做水平度检查

@@ -26,6 +26,9 @@ class PatternHit:
     points: list[dict] = field(default_factory=list)   # [{idx, price, role}]
     neckline: float | None = None # 颈线/关键位价格
     target: float | None = None   # 量度目标 (仅描述, 不进信号)
+    scale: str | None = None      # 形态级别: minor / major / grand
+    height: float | None = None   # 形态高度 (绝对价格 = 颈线 - 最深点)
+    height_pct: float | None = None  # 形态高度 / 颈线
     meta: dict = field(default_factory=dict)            # 附加判据数据
 
     def to_dict(self) -> dict:

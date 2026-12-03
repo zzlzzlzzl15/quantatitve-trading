@@ -1,0 +1,175 @@
+"""形态 v2 回溯: 形态形成 + 颈线突破两类事件 (检验颈线理论)。
+
+与 v1 (backtest_events) 的区别:
+  v1 只记录"形态几何形成日" → 实测负 alpha (买在底部未确认时)
+  v2 额外跟踪 formed 形态的"颈线突破日" → 检验这是否才是正确买点
+
+输出 breakout 事件, 字段含:
+  formed_date, breakout_date, scale, neckline, height, height_pct,
+  target, volume_confirmed
+
+检验假设 (validate_breakout.py):
+  H1 breakout 买入优于 formed
+  H2 大级别(major/grand)突破收益 > minor
+  H3 放量突破胜率 > 缩量
+  H4 形态高度与实际涨幅正相关, 量度目标命中率
+
+用法:
+  .venv/bin/python -m scripts.patterns.backtest_breakouts --scope sector
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+import polars as pl
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.patterns.pivots import PIVOT_HIGH, PIVOT_LOW, find_pivots  # noqa: E402
+from scripts.patterns.scan import run_detectors  # noqa: E402
+from scripts.patterns.detectors.base import DIRECTION  # noqa: E402
+from scripts.patterns.detectors.breakout import (  # noqa: E402
+    SCALE_PARAMS, find_breakout, infer_scale,
+)
+from scripts.patterns.backtest_events import (  # noqa: E402
+    WINDOW, load_sector_bars, load_stock_bars,
+)
+
+# 参与颈线突破检验的形态 (有明确颈线的几何形态)
+BREAKOUT_PATTERNS = ("double_bottom", "double_top", "head_shoulder_bottom",
+                      "inverse_head_shoulders", "triple_bottom", "triple_top",
+                      "cup_handle")
+
+
+def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
+    """对单标的: 检测 formed 形态并跟踪其颈线突破。"""
+    closes = g["close"].to_list()
+    highs = g["high"].to_list()
+    lows = g["low"].to_list()
+    vols = (g["volume"].to_list() if "volume" in g.columns else
+            g["amount"].to_list() if "amount" in g.columns else [])
+    dates = g["date"].to_list()
+    n = len(closes)
+    if n < WINDOW + 45:
+        return []
+    sym = g["symbol"][0]
+
+    # 用 major 级枢轴 (left=3,right=5) 检测 formed
+    pv = find_pivots(g.with_columns(pl.lit("x").alias("symbol")),
+                     left=3, right=5)
+    types = pv["pivot"].to_list()
+    confs = pv["confirmed_at"].to_list()
+    plow = [(i, confs[i]) for i in range(n) if types[i] == PIVOT_LOW]
+    phigh = [(i, confs[i]) for i in range(n) if types[i] == PIVOT_HIGH]
+
+    rows = []
+    prev: set[str] = set()
+    for end in range(WINDOW, n):
+        if dates[end] < start_date:
+            continue
+        s = end - WINDOW + 1
+        pl_w = [i - s for i, cf in plow if cf <= end and i >= s]
+        ph_w = [i - s for i, cf in phigh if cf <= end and i >= s]
+        seg_c = closes[s:end + 1]
+        seg_h = highs[s:end + 1]
+        seg_l = lows[s:end + 1]
+        seg_v = vols[s:end + 1] if vols else []
+
+        cur = set()
+        for key in BREAKOUT_PATTERNS:
+            try:
+                hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w)
+            except (IndexError, KeyError, ValueError):
+                continue
+            if not hit.found or hit.neckline is None:
+                continue
+            cur.add(key)
+            if key in prev:
+                continue
+
+            # 新形成的形态: 推断级别 + 在全序列上找颈线突破
+            is_bottom = DIRECTION.get(key) == "bottom"
+            # 形态最深点: 用关键点的极值近似 (取 formed 窗口内的最低/最高)
+            extreme = min(seg_l) if is_bottom else max(seg_h)
+            # 形态跨度: 从 hit.points 推断
+            idxs = [p["idx"] for p in hit.points]
+            span = (max(idxs) - min(idxs)) if idxs else 0
+            scale = infer_scale(span)
+
+            ev = find_breakout(
+                symbol=sym, pattern=key, is_bottom=is_bottom,
+                neckline=hit.neckline, extreme=extreme,
+                formed_idx=end, closes=closes, highs=highs, lows=lows,
+                volumes=vols, dates=dates,
+            )
+            if ev is not None:
+                rows.append({
+                    "symbol": sym,
+                    "pattern": key,
+                    "direction": DIRECTION.get(key),
+                    "scale": scale,
+                    "formed_date": dates[end],
+                    "breakout_date": ev.breakout_date,
+                    "wait_days": (ev.breakout_date - dates[end]).days
+                                 if hasattr(ev.breakout_date, "days") else None,
+                    "neckline": round(ev.neckline, 4),
+                    "breakout_price": round(ev.breakout_price, 4),
+                    "height": round(ev.height, 4),
+                    "height_pct": round(ev.height_pct, 4),
+                    "target": round(ev.target, 4),
+                    "volume_ratio": ev.volume_ratio,
+                    "volume_confirmed": ev.is_volume_confirmed,
+                    "formed_quality": round(float(hit.quality), 4),
+                })
+        prev = cur
+    return rows
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--scope", choices=["sector", "stock"], default="sector")
+    ap.add_argument("--start", default="2021-12-01")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+
+    start = date.fromisoformat(args.start)
+    t0 = time.time()
+    df = load_sector_bars() if args.scope == "sector" else load_stock_bars(start)
+    syms = df["symbol"].unique().sort().to_list()
+    if args.limit:
+        syms = syms[:args.limit]
+    print(f"{args.scope}: {len(syms)} 标的, 截至 {df['date'].max()}", flush=True)
+
+    all_rows = []
+    for k, sym in enumerate(syms):
+        g = df.filter(pl.col("symbol") == sym)
+        if g.height < WINDOW + 45:
+            continue
+        all_rows.extend(scan_breakouts_one(g, start))
+        if (k + 1) % 100 == 0:
+            print(f"  {k+1}/{len(syms)}, breakout 事件 {len(all_rows)}, "
+                  f"{time.time()-t0:.0f}s", flush=True)
+
+    res = pl.DataFrame(all_rows) if all_rows else pl.DataFrame()
+    print(f"\n完成 {time.time()-t0:.0f}s, breakout 事件 {res.height} 条")
+    if not res.is_empty():
+        print(res.group_by(["direction", "scale"]).agg(pl.len().alias("n")).sort("scale"))
+        print("\n按形态:")
+        print(res.group_by("pattern").agg(pl.len().alias("n")).sort("n", descending=True))
+        print("\n放量确认比例:", round(res["volume_confirmed"].mean(), 3))
+
+    out = Path(args.out) if args.out else (
+        ROOT / "reports" / "pattern_events" / f"{args.scope}_breakouts.parquet")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    res.write_parquet(out)
+    print(f"已保存 {out}")
+
+
+if __name__ == "__main__":
+    main()

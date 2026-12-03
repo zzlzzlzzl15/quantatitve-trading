@@ -34,7 +34,12 @@ class BreakoutEvent:
     is_volume_confirmed: bool
 
 
-# 形态级别对应的参数: (枢轴left,right, 最小跨度, 最大跨度, 量度倍数)
+# 形态级别对应的参数:
+#   left/right  该级别的**枢轴确认窗口** (越大 → 枢轴越少越稳, 形态越"大")
+#   min_span/max_span  形态跨度 (根数) 区间
+#   target_mult  量度目标倍数
+# 参考 precise-patterns 的多时间框架思想: 不同级别用不同枢轴窗口, 而不是
+# 用同一套枢轴再事后按跨度贴标签 (那样"级别"只是名不副实的标签)。
 SCALE_PARAMS = {
     "minor": dict(left=2, right=3, min_span=10, max_span=30, target_mult=1.0),
     "major": dict(left=3, right=5, min_span=30, max_span=90, target_mult=1.0),
@@ -49,6 +54,11 @@ def infer_scale(span_bars: int) -> str:
     if span_bars >= SCALE_PARAMS["major"]["min_span"]:
         return "major"
     return "minor"
+
+
+def scale_of_span(span_bars: int) -> str:
+    """按跨度取级别 (与 infer_scale 同义, 保留别名便于调用)。"""
+    return infer_scale(span_bars)
 
 
 def find_breakout(

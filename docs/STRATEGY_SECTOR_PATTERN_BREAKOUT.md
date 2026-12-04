@@ -42,6 +42,36 @@
 - **买点** → 来自板块层（板块指数出现底部形态突破）
 - **卖点** → 来自板块层顶部形态 + 个股层双顶回避
 
+### 1.1 ⚠️ 本策略只用了形态库的一小部分
+
+完整形态清单见 **[PATTERN_TAXONOMY.md](PATTERN_TAXONOMY.md)**。本策略当前只用到 6 种形态，
+而形态库存在三类缺口：
+
+| 缺口 | 数量 | 对本策略的影响 |
+|---|---:|---|
+| **中继突破形态**（三角形/旗形/楔形/通道/矩形） | **10 种全缺** | 策略只做拐点不做趋势延续 —— 可能解释收益集中在少数年份（2024 强、2023/2026 弱） |
+| 顶部镜像缺失（`inverted_cup_handle` / `latent_top`） | 2 种 | 顶部回避信号不完整 |
+| `head_shoulder_bottom` **扫描了但 0 事件** | 1 个 bug | 板块与个股事件表均为 0，镜像 `inverse_head_shoulders` 有 29/48 个 |
+
+**中继形态的缺失最值得注意**：反转形态捕捉趋势**转折**（低频、信号少），
+中继形态捕捉趋势**延续**（高频、信号多）。只做前者等于只做拐点不做趋势。
+
+### 1.2 形态库应该对称，用法才不对称
+
+底部反转与顶部反转是**同一个形状旋转 180°**（双底↔双顶、三尊底↔三重顶、头肩底↔头肩顶）。
+不对称的只是**用法**，而用法由资产类别决定：
+
+| 形态方向 | 股票/ETF（**只能做多**） | 期货/期权（**多空都能做**） |
+|---|---|---|
+| 底部反转 | ✅ 买入 | ✅ 做多 |
+| 顶部反转 | ⚠️ 只能回避/离场 | ✅ **做空** |
+| 看多中继 | ✅ 买入 | ✅ 做多 |
+| 看空中继 | ⚠️ 只能回避/离场 | ✅ **做空** |
+
+A 股融券门槛 50 万、券源少、费率 8%~10%/年，**10 万资金实际无法做空** ——
+所以顶部形态在股票上只有一个用途：别买 / 赶紧跑。
+期货侧多空对称，顶部形态是**真正的做空信号**（期货数据已有 174 MB，`futures_*.py` 5 个脚本）。
+
 ---
 
 ## 2. 决策流程
@@ -238,5 +268,6 @@ curl -s http://127.0.0.1:3018/api/strategies/sector_pattern_breakout | python3 -
 | [REGIME_CONDITIONAL_ANALYSIS.md](REGIME_CONDITIONAL_ANALYSIS.md) | 形态 × 大盘状态 |
 | [ML_SHAPE_EXPERIMENT.md](ML_SHAPE_EXPERIMENT.md) | LightGBM 对照（样本外 IC 0.014，无泄漏） |
 | [ABU_REFERENCE_NOTES.md](ABU_REFERENCE_NOTES.md) | 借鉴阿布量化的波动率度量 |
+| [PATTERN_TAXONOMY.md](PATTERN_TAXONOMY.md) | **完整形态清单 + 180° 对称性 + 资产类别用法矩阵** |
 | [PATTERN_V2_BREAKOUT_VALIDATION.md](PATTERN_V2_BREAKOUT_VALIDATION.md) | 形态引擎 v2 的检验口径 |
 | [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) | 项目整体架构 |

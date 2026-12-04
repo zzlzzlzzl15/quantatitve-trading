@@ -3896,12 +3896,274 @@ _MATRIX_COMPUTED_FEATURES = frozenset({
     "vol_regime_5_60", "amplitude_trend_20_60", "obv_trend_20d",
     "amount_mean_20d", "turnover_mean_20d", "turnover_std_20d",
     "position_240d", "distance_to_high_240d", "kdj_kd_diff",
+    # --- 板块形态信号 → 个股 (惰性, 数据来自 data/sector_*; 见下方模块注释) ---
+    "sector_pat_entry", "sector_pat_exit", "sector_pat_score", "sector_pat_frac",
 })
+
+
+# ---------------------------------------------------------------------------
+# 板块形态信号 → 个股 (惰性特征, 不新增矩阵构造点)
+#
+# 形态突破信号在板块层已验证有效, 但策略库跑在个股面板上, 因此这里按板块成分
+# 把信号映射到个股, 由 matrix_feature 惰性提供; 8 个 MarketDataMatrix 构造点
+# 一律不改。
+#
+# 口径 (金融契约, 见 CONTRIBUTING §3.3 / §5.3):
+# - 时间轴: market.timestamps 是 int64 **毫秒** (自 1970-01-01 起; 见
+#   _timestamp_int64 与 _matrix_time_axes), 日频矩阵恒为当日零点 ⇒ 取整到日,
+#   与信号表 date 列做**等值**对齐。信号日 = 形态突破日, 收盘才可知, 最早 T+1
+#   开盘成交 —— 这里不做任何 shift, 时序处理是策略层的事。
+# - 只用 date 列等值对齐; 不读 pattern / scale, 不做任何前瞻计算。
+# - 分钟矩阵 (时间戳非零点) 一律全 0: 按日期对齐会把"收盘才可知"的信号泄漏到
+#   当日盘中 bar, 属未来函数 ⇒ fail-closed。
+# - 多板块归属 (成分表是多对多, 一只股票平均属于约 14.5 个板块): 取"任一所属
+#   板块命中"而非"分数最高的板块" —— pat_score>0 的行里只有约四分之一是买点,
+#   分数高不代表命中; 命中强度另由 sector_pat_frac (命中板块数 / 该股**全部**
+#   所属板块数) 表达, 策略层可按占比收紧。
+# - 成分表没有日期维度 ⇒ 归属关系按当前快照回溯全历史, 这是数据本身的点时
+#   局限, 不是本特征引入的; 需要严格点时归属时要另配带日期的成分表。
+# - 任何缺失 (文件 / 列 / 坏 parquet / 无成分股 / 日期对不上) 一律填 0 且绝不
+#   抛异常 —— 与 indicators/patterns.py 的 PATTERN_BASE_COLUMNS 同一约定
+#   (缺数据即形态不成立)。
+# - 缓存: 两张表很小 (约 19k + 81k 行), 但不每次重读盘 —— 模块级缓存按
+#   parquet 文件 (mtime_ns, size) 失效; 读盘在锁外进行 (CONTRIBUTING §6.2)。
+# ---------------------------------------------------------------------------
+
+_SECTOR_PATTERN_FEATURES = frozenset({
+    "sector_pat_entry", "sector_pat_exit", "sector_pat_score", "sector_pat_frac",
+})
+
+_MS_PER_DAY = 86_400_000
+# 时间戳解码的合理区间 (A 股 1990 年开市); 编码不是"零点毫秒"时宁可全 0,
+# 也不能把错位的日期当成信号日。
+_SECTOR_PATTERN_MIN_DAY = np.datetime64("1990-01-01", "D")
+_SECTOR_PATTERN_MAX_DAY = np.datetime64("2100-01-01", "D")
+
+_SECTOR_PATTERN_CACHE_LOCK = threading.RLock()
+_SECTOR_PATTERN_CACHE: dict[str, tuple[tuple, _SectorPatternTables | None]] = {}
+
+
+@dataclass(frozen=True)
+class _SectorPatternTables:
+    """板块信号表 + 成分表的进程内快照。"""
+
+    sectors: tuple[str, ...]
+    dates: np.ndarray        # datetime64[D], 升序
+    entry: np.ndarray        # (日期, 板块) bool —— 已验证买点
+    exit: np.ndarray         # (日期, 板块) bool —— 已验证回避
+    score: np.ndarray        # (日期, 板块) float32 —— 仅买点行有意义, 其余为 0
+    edges: pl.DataFrame      # ticker, sector_idx —— 成分表里落在信号表板块轴上的边
+    totals: pl.DataFrame     # ticker, sector_total —— 该股全部所属板块数 (frac 分母)
+
+
+def _sector_pattern_data_root() -> Path:
+    from app.config import settings
+
+    return Path(settings.data_dir)
+
+
+def _sector_pattern_files(root: Path, name: str) -> tuple[Path, ...]:
+    try:
+        return tuple(sorted(path for path in (root / name).glob("*.parquet") if path.is_file()))
+    except OSError:
+        return ()
+
+
+def _sector_pattern_signature(*groups: tuple[Path, ...]) -> tuple:
+    signature = []
+    for group in groups:
+        items = []
+        for path in group:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            items.append((path.name, stat.st_mtime_ns, stat.st_size))
+        signature.append(tuple(items))
+    return tuple(signature)
+
+
+def _sector_pattern_tables(root: Path) -> _SectorPatternTables | None:
+    """读取 (或命中缓存) 板块信号/成分表; 任何缺失或异常 ⇒ None (调用方填 0)。"""
+    signal_files = _sector_pattern_files(root, "sector_pattern_signal")
+    member_files = _sector_pattern_files(root, "sector_constituents")
+    if not signal_files or not member_files:
+        return None
+    signature = _sector_pattern_signature(signal_files, member_files)
+    key = str(root)
+    with _SECTOR_PATTERN_CACHE_LOCK:
+        cached = _SECTOR_PATTERN_CACHE.get(key)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+    try:
+        tables = _build_sector_pattern_tables(
+            pl.read_parquet(list(signal_files)),
+            pl.read_parquet(list(member_files)),
+        )
+    except Exception as exc:  # noqa: BLE001 — fail-closed: 坏文件 ⇒ 全 0, 不静默用错数据
+        logger.warning("板块形态信号读取失败, sector_pat_* 退化为全 0: %s", exc)
+        tables = None
+    with _SECTOR_PATTERN_CACHE_LOCK:
+        _SECTOR_PATTERN_CACHE[key] = (signature, tables)
+    return tables
+
+
+def _build_sector_pattern_tables(
+    signal: pl.DataFrame,
+    members: pl.DataFrame,
+) -> _SectorPatternTables | None:
+    if not {"sector", "date", "pat_entry", "pat_exit", "pat_score"} <= set(signal.columns):
+        return None
+    if not {"sector", "ticker"} <= set(members.columns):
+        return None
+    frame = signal.select(
+        pl.col("sector").cast(pl.String),
+        pl.col("date").cast(pl.Date, strict=False),
+        pl.col("pat_entry").cast(pl.Int8, strict=False).fill_null(0).gt(0).alias("entry"),
+        pl.col("pat_exit").cast(pl.Int8, strict=False).fill_null(0).gt(0).alias("exit"),
+        pl.col("pat_score")
+        .cast(pl.Float32, strict=False)
+        .fill_null(0.0)
+        .fill_nan(0.0)
+        .alias("score"),
+    ).drop_nulls(["sector", "date"])
+    if frame.is_empty():
+        return None
+    # 同一 (板块, 日期) 重复行按"任一命中"聚合: 脏数据下取任意一行会得到看似
+    # 合理但错误的结果; 分数只取买点行的最大值, 与特征语义一致。
+    frame = frame.group_by(["sector", "date"]).agg(
+        pl.col("entry").max(),
+        pl.col("exit").max(),
+        pl.col("score").filter(pl.col("entry")).max().alias("score"),
+    ).with_columns(pl.col("score").fill_null(0.0))
+
+    sector_axis = frame.select(pl.col("sector").unique().sort()).with_row_index("sector_idx")
+    date_axis = frame.select(pl.col("date").unique().sort()).with_row_index("date_idx")
+    indexed = frame.join(sector_axis, on="sector").join(date_axis, on="date")
+    sectors = tuple(sector_axis["sector"].to_list())
+    dates = date_axis["date"].cast(pl.Int32).to_numpy().astype("datetime64[D]")
+    shape = (len(dates), len(sectors))
+    entry = np.zeros(shape, dtype=bool)
+    exit_ = np.zeros(shape, dtype=bool)
+    score = np.zeros(shape, dtype=np.float32)
+    rows = indexed["date_idx"].to_numpy()
+    cols = indexed["sector_idx"].to_numpy()
+    entry[rows, cols] = indexed["entry"].to_numpy()
+    exit_[rows, cols] = indexed["exit"].to_numpy()
+    score[rows, cols] = indexed["score"].to_numpy()
+
+    member_frame = members.select(
+        pl.col("sector").cast(pl.String),
+        pl.col("ticker").cast(pl.String),
+    ).drop_nulls(["sector", "ticker"]).unique()
+    totals = member_frame.group_by("ticker").len().rename({"len": "sector_total"})
+    edges = member_frame.join(sector_axis, on="sector", how="inner").select(
+        "ticker",
+        pl.col("sector_idx").cast(pl.Int32),
+    )
+    return _SectorPatternTables(
+        sectors=sectors,
+        dates=dates,
+        entry=entry,
+        exit=exit_,
+        score=score,
+        edges=edges,
+        totals=totals,
+    )
+
+
+def _sector_pattern_row_index(market: MarketDataMatrix, dates: np.ndarray) -> np.ndarray | None:
+    """矩阵时间轴 → 信号表行号 (-1 = 该日无信号行); 非日频或编码异常返回 None。"""
+    stamps = np.asarray(market.timestamps, dtype=np.int64)
+    if stamps.size == 0 or dates.size == 0:
+        return None
+    if np.any(stamps % _MS_PER_DAY):
+        return None
+    days = (stamps // _MS_PER_DAY).astype("datetime64[D]")
+    if days.min() < _SECTOR_PATTERN_MIN_DAY or days.max() > _SECTOR_PATTERN_MAX_DAY:
+        return None
+    index = np.searchsorted(dates, days)
+    clipped = np.minimum(index, dates.size - 1)
+    matched = (index < dates.size) & (dates[clipped] == days)
+    return np.where(matched, index, -1)
+
+
+def _sector_pattern_membership(
+    market: MarketDataMatrix,
+    tables: _SectorPatternTables,
+) -> tuple[np.ndarray, np.ndarray]:
+    """(标的, 板块) 成分布尔矩阵 + 每股所属板块总数 (frac 分母, 含无信号的板块)。"""
+    # 成分表的 ticker 没有交易所后缀, 矩阵列轴带后缀 ⇒ 两侧都按去后缀的代码对齐。
+    tickers = [str(symbol).split(".", 1)[0] for symbol in market.symbols]
+    columns = pl.DataFrame({
+        "col": np.arange(len(tickers), dtype=np.int32),
+        "ticker": tickers,
+    })
+    membership = np.zeros((len(tickers), len(tables.sectors)), dtype=bool)
+    edges = columns.join(tables.edges, on="ticker", how="inner")
+    if edges.height:
+        membership[edges["col"].to_numpy(), edges["sector_idx"].to_numpy()] = True
+    sector_total = np.zeros(len(tickers), dtype=np.float32)
+    totals = columns.join(tables.totals, on="ticker", how="left").fill_null(0)
+    sector_total[totals["col"].to_numpy()] = totals["sector_total"].to_numpy()
+    return membership, sector_total
+
+
+def _sector_pattern_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
+    binary = name in {"sector_pat_entry", "sector_pat_exit"}
+    result = np.zeros(market.shape, dtype=np.uint8 if binary else np.float32)
+    tables = _sector_pattern_tables(_sector_pattern_data_root())
+    if tables is None:
+        return result
+    row_index = _sector_pattern_row_index(market, tables.dates)
+    if row_index is None:
+        return result
+    membership, sector_total = _sector_pattern_membership(market, tables)
+    signal = tables.exit if name == "sector_pat_exit" else tables.entry
+    # 只遍历有信号的日期; 每个日期只碰命中板块的成分股, 不做 (T, N, S) 全量展开。
+    for row in np.flatnonzero(row_index >= 0):
+        source = int(row_index[row])
+        hits = np.flatnonzero(signal[source])
+        if hits.size == 0:
+            continue
+        member = membership[:, hits]
+        if name == "sector_pat_exit":
+            result[row] = member.any(axis=1)
+            continue
+        counts = member.sum(axis=1)
+        if name == "sector_pat_entry":
+            result[row] = counts > 0
+        elif name == "sector_pat_frac":
+            values = np.zeros(market.shape[1], dtype=np.float32)
+            np.divide(
+                counts.astype(np.float32),
+                sector_total,
+                out=values,
+                where=sector_total > 0,
+            )
+            result[row] = values
+        else:
+            # 只在**命中**板块里取最大分数: 未命中板块用 -inf 屏蔽, 避免 pat_score>0
+            # 但无买点的板块把分数顶上去。
+            row_scores = tables.score[source][hits][None, :]
+            best = np.where(member, row_scores, np.float32(-np.inf)).max(axis=1)
+            result[row] = np.where(counts > 0, best, np.float32(0.0))
+    return result
 
 
 def matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
     if name in {"open", "high", "low", "close", "volume"} or name in market.fields:
         return market.field(name)
+    if name in _SECTOR_PATTERN_FEATURES:
+        # 板块信号只依赖 (时间轴, 标的轴, 磁盘数据), 与 close 内容无关 —— 不能与
+        # 其它特征共用 (market.close,) 缓存键, 否则同收盘价的不同标的池会串味。
+        return _cached_matrix_operation(
+            "sector_pattern_feature",
+            (market.timestamps,),
+            {"name": name},
+            lambda: _sector_pattern_feature(market, name),
+            key_parts=market.symbols,
+        )
     if name in {"vwap_bias", "log_float_mv"}:
         quote = market.fields.get("raw_close", market.close)
         flow = market.field("amount" if name == "vwap_bias" else "turnover_rate")

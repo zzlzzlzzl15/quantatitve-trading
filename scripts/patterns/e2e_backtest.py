@@ -330,6 +330,11 @@ def main() -> None:
                          "用于验证「形态只在特定状态下有效」这类结论。"
                          "⚠️ 这是**全样本**观察到的结论, 用它做 walk-forward "
                          "会引入选择偏差, 结论需另行验证。")
+    ap.add_argument("--vol-percentile", type=float, default=None,
+                    help="只保留突破时板块 20 日波动率处于**历史分位**以上的信号 "
+                         "(如 0.6 = 只保留波动率最高的 40%%)。"
+                         "分位按**滚动历史**计算: 某年的分位只用该年之前的数据, "
+                         "避免未来函数。")
     ap.add_argument("--regime-missing", default="drop", choices=["drop", "pass"],
                     help="白名单缺失的年份 (2022/2023) 怎么处理: "
                          "drop=保守, 不交易 (默认); pass=放行")
@@ -398,6 +403,44 @@ def main() -> None:
     pev = load_pattern_signals(args.scorecard_json,
                                events_path=Path(args.events) if args.events else None,
                                weights=weights, avoid=avoid)
+
+    # ── 波动率过滤 (滚动历史分位, 避免未来函数) ──
+    if args.vol_percentile is not None and pev is not None and not pev.is_empty():
+        # 用板块自身的 20 日波动率 (日收益绝对值的 20 日均值)
+        _sectors = load_sectors()
+        _vol = (_sectors.sort(["symbol", "date"])
+                .with_columns(
+                    (pl.col("close") / pl.col("close").shift(1) - 1)
+                    .over("symbol").alias("_r1"))
+                .with_columns(
+                    pl.col("_r1").abs().rolling_mean(20).over("symbol").alias("_vol20"))
+                .select(["symbol", "date", "_vol20"]))
+        pev = pev.join(
+            _vol,
+            left_on=["symbol", "breakout_date"],
+            right_on=["symbol", "date"],
+            how="left",
+        ).drop([c for c in ("symbol_right", "date_right", "date") if c in pev.columns])
+        n_before = pev.height
+        # 滚动分位: 每一年的阈值只用**该年之前**的 _vol20 分布算
+        _years = sorted(pev["breakout_date"].dt.year().unique().to_list())
+        _keep = pl.Series([], dtype=pl.Boolean)
+        for _y in _years:
+            _past = pev.filter(pl.col("breakout_date").dt.year() < _y)["_vol20"].drop_nulls()
+            if len(_past) < 100:
+                # 历史不足: 该年不过滤 (保守 = 不剔除)
+                _thr = None
+            else:
+                _thr = float(_past.quantile(args.vol_percentile))
+            _mask = pev["breakout_date"].dt.year() == _y
+            if _thr is None:
+                _row = pl.Series([True] * int(_mask.sum()), dtype=pl.Boolean)
+            else:
+                _row = (pev.filter(_mask)["_vol20"] >= _thr)
+            _keep = pl.concat([_keep, _row]) if len(_keep) else _row
+        pev = pev.filter(_keep).drop("_vol20")
+        print(f"波动率过滤 [{args.vol_percentile:.0%} 分位, 滚动历史]: "
+              f"{n_before} → {pev.height} 条", flush=True)
 
     # ── 状态条件化 (直接指定状态) ──
     if args.regime_states and pev is not None and not pev.is_empty():

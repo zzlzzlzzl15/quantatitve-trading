@@ -324,6 +324,12 @@ def main() -> None:
     ap.add_argument("--regime-filter-json", default=None,
                     help="逐年状态白名单 JSON (yearly_regime_whitelist.json)。"
                          "给定时, 买点信号只在**该年白名单内的大盘状态**下才生效")
+    ap.add_argument("--regime-states", default=None,
+                    help="直接指定允许的大盘状态 (逗号分隔, 如 'S3' 或 'S2,S3')。"
+                         "买点信号只在这些状态下生效 —— 不走逐年白名单 JSON, "
+                         "用于验证「形态只在特定状态下有效」这类结论。"
+                         "⚠️ 这是**全样本**观察到的结论, 用它做 walk-forward "
+                         "会引入选择偏差, 结论需另行验证。")
     ap.add_argument("--regime-missing", default="drop", choices=["drop", "pass"],
                     help="白名单缺失的年份 (2022/2023) 怎么处理: "
                          "drop=保守, 不交易 (默认); pass=放行")
@@ -337,7 +343,7 @@ def main() -> None:
                     choices=["momentum", "contrarian"],
                     help="板块内选股方向: momentum=追高 (v1 默认); "
                          "contrarian=买超跌 (板块形态买点后超跌股 H=40 超额 "
-                         "+5.67%, 5/5 年为正; 追高股只有 +3.02%, 2/5 年为负)")
+                         "+5.67%%, 5/5 年为正; 追高股只有 +3.02%%, 2/5 年为负)")
     ap.add_argument("--events", default=None,
                     help="板块突破事件文件 (默认 v1 的 sector_breakouts.parquet; "
                          "v2 用 reports/pattern_events/v2/sector_breakouts.parquet)")
@@ -392,6 +398,23 @@ def main() -> None:
     pev = load_pattern_signals(args.scorecard_json,
                                events_path=Path(args.events) if args.events else None,
                                weights=weights, avoid=avoid)
+
+    # ── 状态条件化 (直接指定状态) ──
+    if args.regime_states and pev is not None and not pev.is_empty():
+        allowed_states = {x.strip().split("_")[0] for x in args.regime_states.split(",") if x.strip()}
+        n_before = pev.height
+        keep = []
+        for r in pev.iter_rows(named=True):
+            st = regime_map.get(r["breakout_date"])
+            if st is None:
+                if args.regime_missing == "pass":
+                    keep.append(r)
+                continue
+            # ⚠️ 状态值形如 "S3_准备反弹" → 截断到下划线之前
+            if st.split("_")[0].strip() in allowed_states:
+                keep.append(r)
+        pev = pl.DataFrame(keep, schema=pev.schema) if keep else pev.clear()
+        print(f"状态过滤 [{args.regime_states}]: 形态信号 {n_before} → {pev.height} 条", flush=True)
 
     # ── 状态条件化: 买点信号只在已验证的大盘状态下生效 ──
     # walk-forward 口径: 每年的状态白名单只用该年之前的数据挖

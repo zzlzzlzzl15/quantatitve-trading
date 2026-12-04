@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import statistics
 import sys
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -128,6 +129,32 @@ def load_regime_map() -> dict[date, str]:
 def load_sectors() -> pl.DataFrame:
     df = pl.read_parquet(SECTOR_PARQUET).rename({"thscode": "symbol"})
     return df.with_columns(pl.col("date").cast(pl.Date)).sort(["symbol", "date"])
+
+
+def benchmark_stats(sectors: pl.DataFrame, start: date, end: date) -> dict:
+    """同期「全市场等权板块」基准 —— 策略必须跑赢它才算有意义。
+
+    策略大量时间持有现金 (S1 状态空仓), 所以只看绝对收益会高估;
+    必须和同期市场的等权表现比。
+    """
+    df = sectors.filter((pl.col("date") >= start) & (pl.col("date") <= end))
+    daily = df.group_by("date").agg(pl.col("close").mean().alias("c")).sort("date")
+    c = daily["c"].to_list()
+    if len(c) < 2:
+        return {}
+    idx = [c[0]]
+    for i in range(1, len(c)):
+        idx.append(idx[-1] * c[i] / c[i - 1])
+    peak, mdd = idx[0], 0.0
+    for v in idx:
+        peak = max(peak, v)
+        mdd = min(mdd, v / peak - 1)
+    rets = [idx[i] / idx[i - 1] - 1 for i in range(1, len(idx))]
+    vol = statistics.stdev(rets) * (252 ** 0.5) if len(rets) > 1 else 0.0
+    sharpe = (statistics.mean(rets) * 252) / vol if vol else 0.0
+    total = idx[-1] / idx[0] - 1
+    return {"total": total, "ann": (1 + total) ** (252 / len(idx)) - 1,
+            "mdd": mdd, "vol": vol, "sharpe": sharpe, "days": len(idx)}
 
 
 def load_stock_bars(start: date) -> pl.DataFrame:
@@ -475,9 +502,10 @@ def main() -> None:
     # 分年度稳健性 —— 防止总收益靠某一年的行情撑起来
     nav_y = nav.with_columns(pl.col("date").dt.year().alias("year"))
     yearly = []
-    for year, g in nav_y.group_by("year", maintain_order=True):
+    for key, g in nav_y.group_by("year", maintain_order=True):
+        # ⚠️ polars 的 group_by 迭代键可能是**列表/元组** ([2022],), 不是标量
+        year = key[0] if isinstance(key, (list, tuple)) else key
         g = g.sort("date")
-        start_nav = g["nav"][0]
         end_nav = g["nav"][-1]
         # 用上一年最后一个净值做基准, 避免漏掉跨年行情
         prev_rows = nav_y.filter(pl.col("year") < year)
@@ -494,6 +522,17 @@ def main() -> None:
               f"{r['days']:>3} 日  年末净值 {r['nav_end']:.4f}")
     pos_years = (ydf["ret"] > 0).sum()
     print(f"  → {pos_years}/{ydf.height} 年为正")
+
+    # 同期基准对比 —— 策略大量时间持有现金, 必须跟同期市场比
+    bench = benchmark_stats(sectors, nav["date"][0], nav["date"][-1])
+    if bench:
+        print("\n同期基准 (全市场等权板块指数):")
+        print(f"  总收益 {bench['total']:+.2%}  年化 {bench['ann']:+.2%}  "
+              f"最大回撤 {bench['mdd']:.2%}  年化波动 {bench['vol']:.2%}  "
+              f"夏普 {bench['sharpe']:.2f}")
+        print(f"  本策略 vs 基准: 总收益 {total_ret - bench['total']:+.2%}  "
+              f"最大回撤 {dd - bench['mdd']:+.2%}  "
+              f"夏普 {sharpe - bench['sharpe']:+.2f}")
 
     out = Path(args.out) if args.out else (
         ROOT / "reports" / "pattern_events" / "e2e_nav.parquet")

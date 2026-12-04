@@ -51,16 +51,52 @@
   - 买入候选 / 回避双页签, 级别筛选, 放量确认筛选, 颈线/突破价/形态高度/量比明细。
 - 单元测试 4 例 (vitest), 覆盖 已验证/未验证 两类数据与筛选联动。
 
-### 四、性能
+### 四、三层框架端到端回测
+
+- 新增 [docs/STRATEGY_E2E_VALIDATION.md](docs/STRATEGY_E2E_VALIDATION.md)：
+  10 万元规模，把「大盘状态机 → 板块形态筛选 → 个股精选」接起来实测。
+- `scripts/patterns/e2e_backtest.py` 新增 `--mode`:
+  - `momentum` 纯基线（完全不碰形态信号）/ `pattern` 只买已验证信号板块 /
+    `hybrid` 形态加权 + 动量排序
+- 接入评分卡白名单：只有通过统计检验的 (形态 × 级别) 才参与板块打分，
+  已验证的顶部形态作为硬剔除项。
+- **主结果**（2022-06 ~ 2026-12, 1093 交易日, 10 万资金, 止损 -13%）:
+
+  | 打法 | 总收益 | 夏普 | 最大回撤 |
+  |---|---:|---:|---:|
+  | 纯动量 | -18.94% | -0.27 | -41.07% |
+  | 纯形态 | +9.74% | 0.24 | -24.02% |
+  | **形态+动量** | **+21.18%** | **0.45** | **-19.81%** |
+  | _同期基准_ | _+13.77%_ | _0.25_ | _-44.72%_ |
+
+- **形态信号是全部收益来源**: 相对纯动量 +40pp; 相对基准回撤少 24.9pp。
+- 样本内外切分验证通过 (前一半 +9.7% vs -18.9%, 后一半 +33.0% vs +17.0%)。
+- 诚实结论: 5 年只有 2 年为正, 年化 4.5%, 价值在**回撤控制**而非盈利。
+
+### 五、性能与工程修复
 
 - 形态回溯提速 **5-8 倍** (单板块 5.7s → 0.7-1.4s; 全市场 68min → ~7min)。
   - 圆弧拟合降采样 (≤40 点); ATR 预计算后传入检测器;
     只在**出现新枢轴的日子**做检测 (而非每日全量重扫)。
-- 个股回溯支持**分片落盘 + 断点续跑** (`--shard-dir/--resume`),
-  避免长任务中断丢失进度。
+- 个股回溯支持**分片落盘 + 断点续跑** (`--shard-dir/--resume`)。
+- 修复多个 Polars API 兼容 bug (详见下方"已知问题修复")。
 
-### 五、文档
+### 六、已知问题修复 (本轮)
 
+回测脚本此前**根本跑不出正确结果**, 一并修掉:
+
+- `e2e_backtest.py`:
+  - **未来函数** —— 板块打分喂的是全历史, 没用 `date <= T` 过滤
+  - **Polars group_by 迭代产出元组键** → `m in stock_groups` 恒为 False → 一笔单不开
+  - `bool(DataFrame)` 抛 TypeError; NAV 归一化后又被除一次 capital (总收益显示 -100%)
+  - `compute_sector_scores` 函数名不匹配 → NameError
+- `backtest_breakouts.py`:
+  - 分片只写了**最后一个标的**的行 → 28 个分片只剩 28 只标的的数据
+- 新增 `scripts/patterns/validate_pattern_scale.py`: 逐 (形态×级别) 出 n/ex/t/胜率。
+
+### 七、文档
+
+- [docs/STRATEGY_E2E_VALIDATION.md](docs/STRATEGY_E2E_VALIDATION.md) —— 三层框架端到端回测报告
 - [docs/PATTERN_V2_BREAKOUT_VALIDATION.md](docs/PATTERN_V2_BREAKOUT_VALIDATION.md)
   —— 颈线突破检验报告 (含尺度自适应带来的结论翻转对照)。
 - [docs/PATTERN_V2_NECKLINE_DESIGN.md](docs/PATTERN_V2_NECKLINE_DESIGN.md) —— 颈线理论设计。

@@ -3898,6 +3898,8 @@ _MATRIX_COMPUTED_FEATURES = frozenset({
     "position_240d", "distance_to_high_240d", "kdj_kd_diff",
     # --- 板块形态信号 → 个股 (惰性, 数据来自 data/sector_*; 见下方模块注释) ---
     "sector_pat_entry", "sector_pat_exit", "sector_pat_score", "sector_pat_frac",
+    # --- v2 板块形态信号 (并行版本, 读 data/sector_pattern_signal_v2/) ---
+    "sector_pat_v2_entry", "sector_pat_v2_exit", "sector_pat_v2_score", "sector_pat_v2_frac",
 })
 
 
@@ -3931,6 +3933,18 @@ _MATRIX_COMPUTED_FEATURES = frozenset({
 
 _SECTOR_PATTERN_FEATURES = frozenset({
     "sector_pat_entry", "sector_pat_exit", "sector_pat_score", "sector_pat_frac",
+})
+
+# v2 形态信号 —— 与 v1 **并行**存在, 读另一张信号表 (sector_pattern_signal_v2/)。
+# v1 的表与特征完全不动, 两套策略可以同时挂在引擎里互不影响。
+#
+# v2 与 v1 的差别 (见 docs/PATTERN_V2_METHODOLOGY.md):
+#   1. 召回层放宽 (wide 档) + 修正后的头肩底检测器 → 事件集合更大;
+#   2. 规则来自 v2 自己的逐组裁定 (validate_v2_patterns.py), 不用 v1 白名单;
+#   3. 分数仍只用于**排序/等风险仓位**, 不做方向择时
+#      (v1 已证: 形态分数预测波动率, 不预测方向)。
+_SECTOR_PATTERN_V2_FEATURES = frozenset({
+    "sector_pat_v2_entry", "sector_pat_v2_exit", "sector_pat_v2_score", "sector_pat_v2_frac",
 })
 
 _MS_PER_DAY = 86_400_000
@@ -4109,17 +4123,27 @@ def _sector_pattern_membership(
     return membership, sector_total
 
 
-def _sector_pattern_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
-    binary = name in {"sector_pat_entry", "sector_pat_exit"}
+def _sector_pattern_materialize(
+    market: MarketDataMatrix,
+    tables: _SectorPatternTables,
+    name: str,
+    *,
+    entry_name: str,
+    exit_name: str,
+    frac_name: str,
+    score_name: str,
+) -> np.ndarray:
+    """把 (日期, 板块) 的信号表物化成 (日期, 标的) 的矩阵特征。
+
+    v1 / v2 共用同一套物化逻辑, 只差特征名 —— 保证两套口径完全一致。
+    """
+    binary = name in {entry_name, exit_name}
     result = np.zeros(market.shape, dtype=np.uint8 if binary else np.float32)
-    tables = _sector_pattern_tables(_sector_pattern_data_root())
-    if tables is None:
-        return result
     row_index = _sector_pattern_row_index(market, tables.dates)
     if row_index is None:
         return result
     membership, sector_total = _sector_pattern_membership(market, tables)
-    signal = tables.exit if name == "sector_pat_exit" else tables.entry
+    signal = tables.exit if name == exit_name else tables.entry
     # 只遍历有信号的日期; 每个日期只碰命中板块的成分股, 不做 (T, N, S) 全量展开。
     for row in np.flatnonzero(row_index >= 0):
         source = int(row_index[row])
@@ -4127,13 +4151,13 @@ def _sector_pattern_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
         if hits.size == 0:
             continue
         member = membership[:, hits]
-        if name == "sector_pat_exit":
+        if name == exit_name:
             result[row] = member.any(axis=1)
             continue
         counts = member.sum(axis=1)
-        if name == "sector_pat_entry":
+        if name == entry_name:
             result[row] = counts > 0
-        elif name == "sector_pat_frac":
+        elif name == frac_name:
             values = np.zeros(market.shape[1], dtype=np.float32)
             np.divide(
                 counts.astype(np.float32),
@@ -4151,6 +4175,79 @@ def _sector_pattern_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
     return result
 
 
+def _sector_pattern_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
+    tables = _sector_pattern_tables(_sector_pattern_data_root())
+    if tables is None:
+        return np.zeros(
+            market.shape,
+            dtype=np.uint8 if name in {"sector_pat_entry", "sector_pat_exit"} else np.float32,
+        )
+    return _sector_pattern_materialize(
+        market, tables, name,
+        entry_name="sector_pat_entry",
+        exit_name="sector_pat_exit",
+        frac_name="sector_pat_frac",
+        score_name="sector_pat_score",
+    )
+
+
+# ---------------------------------------------------------------------------
+# v2 板块形态信号 (并行版本)
+#
+# 读 data/sector_pattern_signal_v2/ —— 与 v1 完全独立的表。
+# 两套策略可以同时注册进引擎, 互不干扰 (v1 的表/特征/缓存一律不动)。
+#
+# 与 v1 相同的金融契约:
+# - 时间轴按日等值对齐, 分钟矩阵一律全 0 (fail-closed);
+# - 多板块归属取"任一所属板块命中", frac 分母是该股全部所属板块数;
+# - 任何缺失/异常一律填 0, 绝不抛异常。
+# ---------------------------------------------------------------------------
+
+_SECTOR_PATTERN_V2_CACHE_LOCK = threading.RLock()
+_SECTOR_PATTERN_V2_CACHE: dict[str, tuple[tuple, _SectorPatternTables | None]] = {}
+
+
+def _sector_pattern_v2_tables(root: Path) -> _SectorPatternTables | None:
+    """读取 v2 信号表 + 成分表; 任何缺失或异常 ⇒ None (调用方填 0)。"""
+    signal_files = _sector_pattern_files(root, "sector_pattern_signal_v2")
+    member_files = _sector_pattern_files(root, "sector_constituents")
+    if not signal_files or not member_files:
+        return None
+    signature = _sector_pattern_signature(signal_files, member_files)
+    key = str(root)
+    with _SECTOR_PATTERN_V2_CACHE_LOCK:
+        cached = _SECTOR_PATTERN_V2_CACHE.get(key)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+    try:
+        tables = _build_sector_pattern_tables(
+            pl.read_parquet(list(signal_files)),
+            pl.read_parquet(list(member_files)),
+        )
+    except Exception as exc:  # noqa: BLE001 — fail-closed
+        logger.warning("v2 板块形态信号读取失败, sector_pat_v2_* 退化为全 0: %s", exc)
+        tables = None
+    with _SECTOR_PATTERN_V2_CACHE_LOCK:
+        _SECTOR_PATTERN_V2_CACHE[key] = (signature, tables)
+    return tables
+
+
+def _sector_pattern_v2_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
+    tables = _sector_pattern_v2_tables(_sector_pattern_data_root())
+    if tables is None:
+        return np.zeros(
+            market.shape,
+            dtype=np.uint8 if name in {"sector_pat_v2_entry", "sector_pat_v2_exit"} else np.float32,
+        )
+    return _sector_pattern_materialize(
+        market, tables, name,
+        entry_name="sector_pat_v2_entry",
+        exit_name="sector_pat_v2_exit",
+        frac_name="sector_pat_v2_frac",
+        score_name="sector_pat_v2_score",
+    )
+
+
 def matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
     if name in {"open", "high", "low", "close", "volume"} or name in market.fields:
         return market.field(name)
@@ -4162,6 +4259,15 @@ def matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
             (market.timestamps,),
             {"name": name},
             lambda: _sector_pattern_feature(market, name),
+            key_parts=market.symbols,
+        )
+    if name in _SECTOR_PATTERN_V2_FEATURES:
+        # v2 用**独立**的缓存键 —— 与 v1 的信号表不同, 不能共用缓存。
+        return _cached_matrix_operation(
+            "sector_pattern_v2_feature",
+            (market.timestamps,),
+            {"name": name},
+            lambda: _sector_pattern_v2_feature(market, name),
             key_parts=market.symbols,
         )
     if name in {"vwap_bias", "log_float_mv"}:

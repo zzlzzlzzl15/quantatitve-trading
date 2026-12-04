@@ -82,28 +82,40 @@ def build_head_shoulder_bottom(base=100.0, shoulder=95.0, head=80.0,
                                neck=92.0, leg=10, mid=10, tail=8):
     """头肩底: 左肩 → 颈线1 → 头 → 颈线2 → 右肩。
 
-    锚点: (0,base)(leg,shoulder)(leg+mid,neck)(leg+2*mid,head)
-          (leg+3*mid,neck)(leg+4*mid,shoulder)(...,base+3)
+    锚点: (0,base)(leg,shoulder)(leg+mid,neck)
+          (leg+2*mid,head)(leg+3*mid,neck)(leg+4*mid,shoulder)(...,base+3)
+
+    返回 (c, pivot_lows, pivot_highs), 命名严格对应检测器语义:
+      - pivot_lows  = **肩/头/肩** (三个低点: 左肩/头/右肩)
+      - pivot_highs = **颈线点** (两个反弹高点)
+    ⚠️ 旧版本把这两个列表命名反了 (pl=颈线点, ph=肩头肩), 测试按 (ph, pl)
+    交换传入才通过 —— 但真实行情里枢轴点由 pivots 模块按真实高低点生成,
+    语义固定, 于是头肩底在板块层 **0 事件**。
     """
     a = [(0, base), (leg, shoulder), (leg + mid, neck),
          (leg + 2 * mid, head), (leg + 3 * mid, neck),
          (leg + 4 * mid, shoulder), (leg + 4 * mid + tail, base + 3)]
     c = build_from_anchors(a)
-    pl = [leg + mid, leg + 3 * mid]                  # 颈线低点
-    ph = [leg, leg + 2 * mid, leg + 4 * mid]         # 左肩/头/右肩
-    return c, pl, ph
+    pivot_lows = [leg, leg + 2 * mid, leg + 4 * mid]   # 左肩/头/右肩 (低点)
+    pivot_highs = [leg + mid, leg + 3 * mid]           # 颈线点 (反弹高点)
+    return c, pivot_lows, pivot_highs
 
 
 def build_inverse_head_shoulders(base=100.0, shoulder=86.0, head=108.0,
                                  neck=96.0, leg=10, mid=10, tail=8):
-    """倒头肩: 左肩(低) → 颈线1(高) → 头(高) → 颈线2(高) → 右肩(低)。"""
+    """倒头肩: 左肩(低) → 颈线1(高) → 头(高) → 颈线2(高) → 右肩(低)。
+
+    返回 (c, pivot_lows, pivot_highs), 命名严格对应检测器语义:
+      - pivot_highs = **肩/头/肩** (三个高点)
+      - pivot_lows  = **颈线点** (两个回落低点)
+    """
     a = [(0, shoulder - 12), (leg, shoulder), (leg + mid, neck),
          (leg + 2 * mid, head), (leg + 3 * mid, neck),
          (leg + 4 * mid, shoulder), (leg + 4 * mid + tail, shoulder - 12)]
     c = build_from_anchors(a)
-    pl = [leg + mid, leg + 3 * mid]                  # 颈线高点
-    ph = [leg, leg + 2 * mid, leg + 4 * mid]         # 左肩/头/右肩(低点)
-    return c, pl, ph
+    pivot_lows = [leg + mid, leg + 3 * mid]            # 颈线点 (回落低点)
+    pivot_highs = [leg, leg + 2 * mid, leg + 4 * mid]   # 左肩/头/右肩 (高点)
+    return c, pivot_lows, pivot_highs
 
 
 def build_triple_bottom(base=100.0, bottom=90.0, neck=104.0,

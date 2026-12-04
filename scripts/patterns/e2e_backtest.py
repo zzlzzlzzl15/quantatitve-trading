@@ -77,7 +77,10 @@ class Position:
     stop: float
 
 
-def load_pattern_signals(scorecard_json: str | None = None) -> pl.DataFrame:
+def load_pattern_signals(scorecard_json: str | None = None, *,
+                         events_path: Path | None = None,
+                         weights: dict | None = None,
+                         avoid: set | None = None) -> pl.DataFrame:
     """加载板块级颈线突破事件, 并按评分卡标注 (买点 / 回避点 / 无效)。
 
     只保留**已验证**的 (形态 × 级别) 组合:
@@ -92,14 +95,23 @@ def load_pattern_signals(scorecard_json: str | None = None) -> pl.DataFrame:
        传 `scorecard_json` 则启用 **walk-forward 模式**: 每一年的白名单只用
        该年**之前**的数据挖 (见 scorecard_robustness.py 生成的
        yearly_whitelists.json), 测试年从未参与挑选。
+
+    参数
+    ----
+    events_path : 事件文件 (默认 v1 的 sector_breakouts.parquet; v2 走 v2 目录)
+    weights     : (形态, 级别) → 权重 (默认 v1 评分卡)
+    avoid       : (形态, 级别) 集合 (默认 v1 评分卡)
     """
     from scripts.patterns.signal_scorecard import (
         AVOID_SIGNALS, VALID_BUY_SIGNALS,
     )
-    if not SECTOR_BREAKOUTS.exists():
+    weights = VALID_BUY_SIGNALS if weights is None else weights
+    avoid = AVOID_SIGNALS if avoid is None else avoid
+    events_path = Path(events_path) if events_path else SECTOR_BREAKOUTS
+    if not events_path.exists():
         return pl.DataFrame()
 
-    ev = pl.read_parquet(SECTOR_BREAKOUTS)
+    ev = pl.read_parquet(events_path)
     if "breakout_date" not in ev.columns:
         return pl.DataFrame()
     ev = ev.with_columns(pl.col("breakout_date").cast(pl.Date))
@@ -128,7 +140,7 @@ def load_pattern_signals(scorecard_json: str | None = None) -> pl.DataFrame:
             if not wl:
                 return 0.0
             key = f"{p}|{s}"
-            return float(VALID_BUY_SIGNALS.get((p, s), 0.0)) if key in wl.get("buy", []) else 0.0
+            return float(weights.get((p, s), 0.0)) if key in wl.get("buy", []) else 0.0
 
         ev = ev.with_columns(pl.col("breakout_date").dt.year().alias("ev_year"))
         ev = ev.with_columns(
@@ -141,9 +153,9 @@ def load_pattern_signals(scorecard_json: str | None = None) -> pl.DataFrame:
         ).drop("ev_year")
     else:
         def _kind(p: str, s: str) -> str:
-            if (p, s) in VALID_BUY_SIGNALS:
+            if (p, s) in weights:
                 return "buy"
-            if (p, s) in AVOID_SIGNALS:
+            if (p, s) in avoid:
                 return "avoid"
             return "none"
 
@@ -155,7 +167,7 @@ def load_pattern_signals(scorecard_json: str | None = None) -> pl.DataFrame:
         # 买点权重来自评分卡 (唯一来源)
         ev = ev.with_columns(
             pl.struct(["pattern", "scale"]).map_elements(
-                lambda d: float(VALID_BUY_SIGNALS.get((d["pattern"], d["scale"]), 0.0)),
+                lambda d: float(weights.get((d["pattern"], d["scale"]), 0.0)),
                 return_dtype=pl.Float64,
             ).alias("weight")
         )
@@ -321,6 +333,17 @@ def main() -> None:
                          "(分数高→预测波动大→仓位小)")
     ap.add_argument("--no-stock-avoid", action="store_true",
                     help="关闭个股层双顶回避过滤 (用于消融检验)")
+    ap.add_argument("--selection", default="momentum",
+                    choices=["momentum", "contrarian"],
+                    help="板块内选股方向: momentum=追高 (v1 默认); "
+                         "contrarian=买超跌 (板块形态买点后超跌股 H=40 超额 "
+                         "+5.67%, 5/5 年为正; 追高股只有 +3.02%, 2/5 年为负)")
+    ap.add_argument("--events", default=None,
+                    help="板块突破事件文件 (默认 v1 的 sector_breakouts.parquet; "
+                         "v2 用 reports/pattern_events/v2/sector_breakouts.parquet)")
+    ap.add_argument("--scorecard-module", default=None,
+                    help="评分卡模块名 (默认 scripts.patterns.signal_scorecard; "
+                         "v2 用 scripts.patterns.signal_scorecard_v2)")
     args = ap.parse_args()
 
     stop_loss = args.stop_loss if args.stop_loss is not None else STOP_LOSS
@@ -360,7 +383,15 @@ def main() -> None:
     ev = pl.read_parquet(SECTOR_EVENTS) if SECTOR_EVENTS.exists() else None
 
     # 已验证的板块级形态突破信号 (评分卡白名单)
-    pev = load_pattern_signals(args.scorecard_json)
+    weights = avoid = None
+    if args.scorecard_module:
+        import importlib
+        mod = importlib.import_module(args.scorecard_module)
+        weights = mod.VALID_BUY_SIGNALS
+        avoid = mod.AVOID_SIGNALS
+    pev = load_pattern_signals(args.scorecard_json,
+                               events_path=Path(args.events) if args.events else None,
+                               weights=weights, avoid=avoid)
 
     # ── 状态条件化: 买点信号只在已验证的大盘状态下生效 ──
     # walk-forward 口径: 每年的状态白名单只用该年之前的数据挖
@@ -586,7 +617,7 @@ def main() -> None:
                     c = g["close"]
                     mom = c[-1] / c[-21] - 1 if len(c) > 21 else 0.0
                     scored.append((m, mom, last["close"]))
-                scored.sort(key=lambda x: x[1], reverse=True)
+                scored.sort(key=lambda x: x[1], reverse=args.selection != "contrarian")
                 for m, mom, px in scored[:TOP_STOCKS_PER_SECTOR]:
                     candidates.append((m, sec, sr["name"], mom))
 

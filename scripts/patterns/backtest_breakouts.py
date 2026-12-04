@@ -41,6 +41,7 @@ from scripts.patterns.backtest_events import (  # noqa: E402
 )
 
 # 参与颈线突破检验的形态 (有明确颈线的几何形态)
+
 BREAKOUT_PATTERNS = ("double_bottom", "double_top", "head_shoulder_bottom",
                       "inverse_head_shoulders", "triple_bottom", "triple_top",
                       "cup_handle")
@@ -65,18 +66,22 @@ _SHARD_SCHEMA = {
 }
 
 
-def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
+def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") -> list[dict]:
     """对单标的: 按**每个级别各自的枢轴窗口**检测 formed 形态, 并跟踪其颈线突破。
 
     参考 precise-patterns 的多时间框架思想: minor/major/grand 三级分别用
     left/right = (2,3) / (3,5) / (5,8) 的枢轴确认窗口, 让"级别"由枢轴粒度
     决定, 而不是用同一套枢轴再事后按跨度贴标签。
+
+    profile: "default" = v1 原口径; "wide" = v2 召回层 (宽松几何, 高召回)。
     """
     closes = g["close"].to_list()
     highs = g["high"].to_list()
     lows = g["low"].to_list()
     vols = (g["volume"].to_list() if "volume" in g.columns else
             g["amount"].to_list() if "amount" in g.columns else [])
+    # 开盘价 —— 三根 K 线形态 (星形/吞没/刺透) 的实体几何需要开收盘价
+    opens = g["open"].to_list() if "open" in g.columns else None
     dates = g["date"].to_list()
     n = len(closes)
     if n < WINDOW + 45:
@@ -122,6 +127,7 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
             seg_h = highs[s:end + 1]
             seg_l = lows[s:end + 1]
             seg_v = vols[s:end + 1] if vols else []
+            seg_o = opens[s:end + 1] if opens else None
             has_new_pivot = end in detect_days
 
             cur = set()
@@ -130,7 +136,8 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
                 if has_new_pivot:
                     try:
                         hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w,
-                                           atr_now=atr_series[end] if end < len(atr_series) else 0.0)
+                                           atr_now=atr_series[end] if end < len(atr_series) else 0.0,
+                                           profile=profile, opens=seg_o)
                     except (IndexError, KeyError, ValueError):
                         hit = None
                     last_hit[key] = hit
@@ -143,6 +150,7 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
                 span = (max(idxs) - min(idxs)) if idxs else 0
                 if span < params["min_span"] or span > params["max_span"]:
                     continue
+                scale = scale
                 cur.add(key)
                 if key in prev:
                     continue
@@ -156,6 +164,10 @@ def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
                     neckline=hit.neckline, extreme=extreme,
                     formed_idx=end, closes=closes, highs=highs, lows=lows,
                     volumes=vols, dates=dates,
+                    # 形态可信度: 在**突破发生前**就已确定 (形态形成日即可知),
+                    # 绝不能用突破后的收益反推 —— 那是过拟合不是可信度。
+                    formed_quality=float(hit.quality),
+                    quality_components=dict(getattr(hit, "quality_components", {}) or {}),
                 )
                 if ev is not None:
                     rows.append({
@@ -189,6 +201,9 @@ def main() -> None:
     ap.add_argument("--shard-dir", default=None,
                     help="分片落盘目录: 每批写一个 parquet 分片, 中断可续跑")
     ap.add_argument("--resume", action="store_true", help="跳过已完成分片")
+    ap.add_argument("--profile", default="default",
+                    choices=["default", "wide"],
+                    help="检测器参数档位: default = v1 原口径; wide = v2 召回层 (宽松几何)")
     args = ap.parse_args()
 
     start = date.fromisoformat(args.start)
@@ -220,7 +235,7 @@ def main() -> None:
         g = df.filter(pl.col("symbol") == sym)
         if g.height < WINDOW + 45:
             continue
-        rows = scan_breakouts_one(g, start)
+        rows = scan_breakouts_one(g, start, profile=args.profile)
         all_rows.extend(rows)
         if shard_dir:
             shard_rows.extend(rows)

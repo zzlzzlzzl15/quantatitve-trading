@@ -70,13 +70,20 @@ def add_forward_returns(panel: pl.DataFrame, horizons=HORIZONS) -> pl.DataFrame:
 
 
 def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--signal-dir", default="sector_pattern_signal",
+                    help="板块信号表目录 (相对 TSP data 目录): "
+                         "v1 = sector_pattern_signal, v2 = sector_pattern_signal_v2")
+    args = ap.parse_args()
+
     print("读取行情 ...")
     panel = add_forward_returns(load_panel())
     print(f"  面板 {panel.height} 行")
 
     print("读取板块信号与成分 ...")
     sig = (
-        pl.read_parquet(DATA / "sector_pattern_signal/part.parquet")
+        pl.read_parquet(DATA / args.signal_dir / "part.parquet")
         .filter(pl.col("pat_entry") == 1)
         .select(["sector", "date", "pat_score"])
         .unique(subset=["sector", "date"])

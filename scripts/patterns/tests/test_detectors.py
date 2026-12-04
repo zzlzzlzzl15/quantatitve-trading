@@ -65,6 +65,9 @@ def test_double_bottom_price_tolerance():
 def test_head_shoulder_bottom_detected():
     c, pl, ph = synth.build_head_shoulder_bottom()
     h, l = synth.with_shadow(c)
+    # 头肩底: 肩/头/肩是三个**低点** (头最低), 颈线连接中间两个**反弹高点**。
+    # 检测器语义: pivot_lows = 肩/头/肩, pivot_highs = 颈线点。
+    # 合成夹具已按该语义命名, 直接按 (pl, ph) 传入 —— 不再交换。
     hit = detect_head_shoulder(c, h, l, pl, ph, key=HEAD_SHOULDER_BOTTOM)
     assert hit.found, "标准头肩底应被检出"
     assert len(hit.points) == 5
@@ -75,9 +78,9 @@ def test_head_shoulder_bottom_detected():
 def test_inverse_head_shoulders_detected():
     c, pl, ph = synth.build_inverse_head_shoulders()
     h, l = synth.with_shadow(c)
-    # 倒头肩: 峰是"低点"(肩/头/肩), 颈线点是"高点"
-    # 生成器返回 pl=颈线高点, ph=肩/头/肩低点 → 按检测器语义交换
-    hit = detect_head_shoulder(c, h, l, ph, pl, key=INVERSE_HEAD_SHOULDER)
+    # 倒头肩: 肩/头/肩是三个**高点** (头最高), 颈线连接中间两个**回落低点**。
+    # 检测器语义: pivot_highs = 肩/头/肩, pivot_lows = 颈线点。
+    hit = detect_head_shoulder(c, h, l, pl, ph, key=INVERSE_HEAD_SHOULDER)
     assert hit.found, "标准倒头肩应被检出"
 
 
@@ -85,7 +88,8 @@ def test_head_shoulder_requires_head_extreme():
     """头不是最极端 (比肩还极端) 时不应检出。"""
     c, pl, ph = synth.build_head_shoulder_bottom()
     c2 = list(c)
-    c2[ph[1]] = c[ph[2]] + 5.0      # 把"头"抬到比肩高
+    # pl = 肩/头/肩 (三个低点), 头在 pl[1]
+    c2[pl[1]] = c[pl[2]] + 5.0        # 把"头"抬到比肩高
     h, l = synth.with_shadow(c2)
     hit = detect_head_shoulder(c2, h, l, pl, ph, key=HEAD_SHOULDER_BOTTOM)
     assert not hit.found, "头不极端时不应检出头肩底"

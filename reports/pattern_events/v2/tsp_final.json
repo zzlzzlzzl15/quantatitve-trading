@@ -1,0 +1,371 @@
+[
+  {
+    "label": "v2 默认 (动量排除<=0, 形态分数关)",
+    "params": {
+      "max_momentum_20d": 0.0,
+      "min_v2_frac": 0.0,
+      "shape_score_weight": 0.0
+    },
+    "stats": {
+      "total_return": -0.3471,
+      "annual_return": -0.1012,
+      "max_drawdown": -0.538,
+      "sharpe": -0.32,
+      "sortino": -0.45,
+      "calmar": -0.19,
+      "win_rate": 0.4238,
+      "profit_factor": 1.17,
+      "n_trades": 387,
+      "avg_pnl": -0.0045,
+      "avg_win": 0.0662,
+      "avg_loss": 0.0565,
+      "best": 0.6902,
+      "worst": -0.3919,
+      "median_pnl": -0.0112,
+      "avg_holding_days": 9.8,
+      "final_equity": 65288.06,
+      "initial_capital": 100000.0,
+      "avg_exposure": 0.7124,
+      "max_exposure": 0.9968,
+      "mc_maxdd_p50": -0.9836,
+      "mc_maxdd_p95": -0.9989,
+      "execution": {
+        "buy_invalid_price": 0,
+        "buy_suspended": 0,
+        "buy_limit_up": 16,
+        "buy_no_slot": 25014,
+        "buy_cash": 0,
+        "buy_lot_size": 0,
+        "buy_same_day_reentry": 7,
+        "buy_exposure": 0,
+        "buy_score_filter": 0,
+        "sell_invalid_price": 0,
+        "sell_suspended": 0,
+        "sell_limit_down": 0,
+        "pending_exit": 0
+      },
+      "pending_exit_positions": 0,
+      "terminal_settlement_count": 0,
+      "market_matrix_shape": [
+        1007,
+        5784
+      ],
+      "market_matrix_bytes": 262114044,
+      "timing_ms": {
+        "load_panel": 2013.3,
+        "market_data_matrix_build": 0.0,
+        "market_data_direct_load": 2013.3,
+        "strategy_signals": 1648.5,
+        "filter_score": 244.6,
+        "signals_score": 17928.4,
+        "matrix_build": 481.5,
+        "simulate": 1381.2,
+        "statistics": 23.1,
+        "total": 21900.2
+      },
+      "panel_rows": 5379267,
+      "panel_columns": 15,
+      "feature_columns": 15,
+      "full_feature_fallback": false,
+      "execution_backend": "matrix_native",
+      "selection": {
+        "strategy_matches": 33087,
+        "entry_candidates": 33087,
+        "entry_trigger_filtered": 0,
+        "entry_trigger_enabled": false
+      },
+      "shared_market_data": false,
+      "matrix_data_cache_hit": true,
+      "matrix_data_cache_status": "covering",
+      "matrix_data_cache_timing_ms": {
+        "axes": 244.6,
+        "layout": 13.5,
+        "scan": 1724.7,
+        "derived": 349.3,
+        "flush_close": 217.1,
+        "total_before_publish": 2550.9
+      },
+      "worker": {
+        "pid": 17817,
+        "peak_rss_bytes": 1186283520,
+        "final_rss_bytes": 272711680,
+        "serialization_ms": 11.9,
+        "serialized_result_bytes": 503546,
+        "task_elapsed_ms": 30239.6,
+        "ipc_elapsed_ms": 30723.7,
+        "parent_rss_before_bytes": 60178432,
+        "parent_rss_after_worker_exit_bytes": 58884096,
+        "worker_exitcode": 0,
+        "worker_exit_forcibly": false
+      }
+    },
+    "yearly": [
+      [
+        "2022",
+        0.0
+      ],
+      [
+        "2023",
+        -0.0271
+      ],
+      [
+        "2024",
+        -0.0152
+      ],
+      [
+        "2025",
+        0.3107
+      ],
+      [
+        "2026",
+        -0.4818
+      ]
+    ]
+  },
+  {
+    "label": "v2 + 形态分数做排序键 (未验证)",
+    "params": {
+      "max_momentum_20d": 0.0,
+      "min_v2_frac": 0.0,
+      "shape_score_weight": 0.05
+    },
+    "stats": {
+      "total_return": 0.1367,
+      "annual_return": 0.0326,
+      "max_drawdown": -0.3646,
+      "sharpe": 0.25,
+      "sortino": 0.37,
+      "calmar": 0.09,
+      "win_rate": 0.4482,
+      "profit_factor": 1.38,
+      "n_trades": 386,
+      "avg_pnl": 0.0039,
+      "avg_win": 0.0809,
+      "avg_loss": 0.0587,
+      "best": 0.6292,
+      "worst": -0.3557,
+      "median_pnl": -0.0083,
+      "avg_holding_days": 9.8,
+      "final_equity": 113666.16,
+      "initial_capital": 100000.0,
+      "avg_exposure": 0.7169,
+      "max_exposure": 0.9956,
+      "mc_maxdd_p50": -0.8985,
+      "mc_maxdd_p95": -0.9885,
+      "execution": {
+        "buy_invalid_price": 0,
+        "buy_suspended": 0,
+        "buy_limit_up": 16,
+        "buy_no_slot": 24288,
+        "buy_cash": 0,
+        "buy_lot_size": 0,
+        "buy_same_day_reentry": 6,
+        "buy_exposure": 0,
+        "buy_score_filter": 0,
+        "sell_invalid_price": 0,
+        "sell_suspended": 8,
+        "sell_limit_down": 0,
+        "pending_exit": 1
+      },
+      "pending_exit_positions": 0,
+      "terminal_settlement_count": 0,
+      "market_matrix_shape": [
+        1007,
+        5784
+      ],
+      "market_matrix_bytes": 262114044,
+      "timing_ms": {
+        "load_panel": 1413.5,
+        "market_data_matrix_build": 0.0,
+        "market_data_direct_load": 1413.5,
+        "strategy_signals": 1137.1,
+        "filter_score": 110.9,
+        "signals_score": 17921.9,
+        "matrix_build": 581.3,
+        "simulate": 856.7,
+        "statistics": 25.0,
+        "total": 20868.3
+      },
+      "panel_rows": 5379267,
+      "panel_columns": 15,
+      "feature_columns": 15,
+      "full_feature_fallback": false,
+      "execution_backend": "matrix_native",
+      "selection": {
+        "strategy_matches": 33087,
+        "entry_candidates": 33087,
+        "entry_trigger_filtered": 0,
+        "entry_trigger_enabled": false
+      },
+      "shared_market_data": false,
+      "matrix_data_cache_hit": true,
+      "matrix_data_cache_status": "covering",
+      "matrix_data_cache_timing_ms": {
+        "axes": 244.6,
+        "layout": 13.5,
+        "scan": 1724.7,
+        "derived": 349.3,
+        "flush_close": 217.1,
+        "total_before_publish": 2550.9
+      },
+      "worker": {
+        "pid": 17998,
+        "peak_rss_bytes": 1133903872,
+        "final_rss_bytes": 204849152,
+        "serialization_ms": 13.9,
+        "serialized_result_bytes": 508709,
+        "task_elapsed_ms": 29946.5,
+        "ipc_elapsed_ms": 30316.9,
+        "parent_rss_before_bytes": 80461824,
+        "parent_rss_after_worker_exit_bytes": 57065472,
+        "worker_exitcode": 0,
+        "worker_exit_forcibly": false
+      }
+    },
+    "yearly": [
+      [
+        "2022",
+        0.0
+      ],
+      [
+        "2023",
+        -0.0274
+      ],
+      [
+        "2024",
+        0.0993
+      ],
+      [
+        "2025",
+        0.4516
+      ],
+      [
+        "2026",
+        -0.2594
+      ]
+    ]
+  },
+  {
+    "label": "v2 + 放宽动量排除 (追高)",
+    "params": {
+      "max_momentum_20d": 1.0,
+      "min_v2_frac": 0.0,
+      "shape_score_weight": 0.0
+    },
+    "stats": {
+      "total_return": 0.2555,
+      "annual_return": 0.0586,
+      "max_drawdown": -0.509,
+      "sharpe": 0.34,
+      "sortino": 0.52,
+      "calmar": 0.12,
+      "win_rate": 0.4345,
+      "profit_factor": 1.52,
+      "n_trades": 412,
+      "avg_pnl": 0.0052,
+      "avg_win": 0.0836,
+      "avg_loss": 0.055,
+      "best": 0.609,
+      "worst": -0.2418,
+      "median_pnl": -0.0073,
+      "avg_holding_days": 9.8,
+      "final_equity": 125550.33,
+      "initial_capital": 100000.0,
+      "avg_exposure": 0.7596,
+      "max_exposure": 0.9949,
+      "mc_maxdd_p50": -0.8612,
+      "mc_maxdd_p95": -0.9828,
+      "execution": {
+        "buy_invalid_price": 0,
+        "buy_suspended": 0,
+        "buy_limit_up": 102,
+        "buy_no_slot": 70970,
+        "buy_cash": 0,
+        "buy_lot_size": 0,
+        "buy_same_day_reentry": 21,
+        "buy_exposure": 0,
+        "buy_score_filter": 0,
+        "sell_invalid_price": 0,
+        "sell_suspended": 13,
+        "sell_limit_down": 2,
+        "pending_exit": 3
+      },
+      "pending_exit_positions": 0,
+      "terminal_settlement_count": 0,
+      "market_matrix_shape": [
+        1007,
+        5784
+      ],
+      "market_matrix_bytes": 262114044,
+      "timing_ms": {
+        "load_panel": 3132.4,
+        "market_data_matrix_build": 0.0,
+        "market_data_direct_load": 3132.4,
+        "strategy_signals": 2204.8,
+        "filter_score": 227.0,
+        "signals_score": 17123.7,
+        "matrix_build": 293.5,
+        "simulate": 1010.3,
+        "statistics": 16.4,
+        "total": 21733.5
+      },
+      "panel_rows": 5379267,
+      "panel_columns": 15,
+      "feature_columns": 15,
+      "full_feature_fallback": false,
+      "execution_backend": "matrix_native",
+      "selection": {
+        "strategy_matches": 89044,
+        "entry_candidates": 89044,
+        "entry_trigger_filtered": 0,
+        "entry_trigger_enabled": false
+      },
+      "shared_market_data": false,
+      "matrix_data_cache_hit": true,
+      "matrix_data_cache_status": "covering",
+      "matrix_data_cache_timing_ms": {
+        "axes": 244.6,
+        "layout": 13.5,
+        "scan": 1724.7,
+        "derived": 349.3,
+        "flush_close": 217.1,
+        "total_before_publish": 2550.9
+      },
+      "worker": {
+        "pid": 18196,
+        "peak_rss_bytes": 1168932864,
+        "final_rss_bytes": 664338432,
+        "serialization_ms": 11.1,
+        "serialized_result_bytes": 515820,
+        "task_elapsed_ms": 29504.1,
+        "ipc_elapsed_ms": 29940.3,
+        "parent_rss_before_bytes": 78020608,
+        "parent_rss_after_worker_exit_bytes": 61407232,
+        "worker_exitcode": 0,
+        "worker_exit_forcibly": false
+      }
+    },
+    "yearly": [
+      [
+        "2022",
+        0.0
+      ],
+      [
+        "2023",
+        -0.3852
+      ],
+      [
+        "2024",
+        0.2981
+      ],
+      [
+        "2025",
+        0.7166
+      ],
+      [
+        "2026",
+        -0.0712
+      ]
+    ]
+  }
+]

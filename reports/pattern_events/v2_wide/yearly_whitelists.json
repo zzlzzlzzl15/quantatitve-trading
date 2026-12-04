@@ -1,0 +1,35 @@
+{
+  "2023": {
+    "buy": [
+      "triple_bottom|grand",
+      "cup_handle|minor"
+    ],
+    "avoid": [
+      "triple_top|minor"
+    ]
+  },
+  "2024": {
+    "buy": [
+      "triple_bottom|grand"
+    ],
+    "avoid": [
+      "triple_top|major"
+    ]
+  },
+  "2025": {
+    "buy": [
+      "head_shoulder_bottom|grand"
+    ],
+    "avoid": [
+      "triple_top|major",
+      "double_top|grand"
+    ]
+  },
+  "2026": {
+    "buy": [],
+    "avoid": [
+      "triple_top|grand",
+      "double_top|grand"
+    ]
+  }
+}

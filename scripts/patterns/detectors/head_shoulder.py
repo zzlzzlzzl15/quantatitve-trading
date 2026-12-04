@@ -49,9 +49,17 @@ def detect_head_shoulder(
     """识别头肩底/倒头肩。"""
     hit = PatternHit(key=key)
     is_bottom = key == HEAD_SHOULDER_BOTTOM
-    # 底部形态: 肩和头都是高点(谷), 颈线是低点 → 用 highs 找肩/头, lows 找颈线点
-    peak_cands = pivot_highs if is_bottom else pivot_lows
-    neck_cands = pivot_lows if is_bottom else pivot_highs
+    # ── 形态学语义 (2026-12-04 修正) ──
+    # 头肩底: 肩/头/肩是**三个低点** (头最低), 颈线连接中间的两个**反弹高点**。
+    # 倒头肩: 肩/头/肩是**三个高点** (头最高), 颈线连接中间的两个**回落低点**。
+    #
+    # ⚠️ 旧实现把这两个列表接反了 (bottom 取 pivot_highs 当肩/头), 于是
+    #    头肩底在真实行情里永远找不到"三个低点" —— 板块层 0 条事件。
+    #    单元测试之所以能过, 是因为合成夹具按旧语义手工交换过两个列表
+    #    (见 scripts/patterns/tests/synth.py 与 test_detectors.py)。
+    #    这里改回教科书语义, 并同步修正夹具调用。
+    peak_cands = pivot_lows if is_bottom else pivot_highs
+    neck_cands = pivot_highs if is_bottom else pivot_lows
 
     if len(peak_cands) < 3 or len(neck_cands) < 2:
         return hit

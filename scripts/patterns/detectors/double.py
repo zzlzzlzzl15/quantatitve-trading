@@ -40,6 +40,8 @@ def detect_double(
     confirm_days: int = 3,
     max_age_bars: int = 15,
     use_scale_adaptive: bool = True,
+    atr_mult_max: float = 4.0,       # 两极值点高度差上限 (×ATR)
+    atr_mult_min: float = 0.5,       # 两极值点高度差下限 (×ATR) —— 低于此只是噪声
     pivot_confirmed: list[int] | None = None,
     atr_now: float | None = None,
 ) -> PatternHit:
@@ -118,11 +120,11 @@ def detect_double(
             # ── 尺度自适应判据 (参考 stock-pattern) ──
             scale_ok = True
             if use_scale_adaptive and atr_now > 0:
-                # 1) 两极值点高度差 < 4×ATR (比固定百分比更贴合形态紧凑度)
-                if abs(p1 - p2) > atr_now * 4:
+                # 1) 两极值点高度差 < atr_mult_max×ATR (比固定百分比更贴合形态紧凑度)
+                if abs(p1 - p2) > atr_now * atr_mult_max:
                     scale_ok = False
                 # 2) 形态高度相对 ATR 不得过小 (否则只是噪声波动, 不是形态)
-                if abs(p1 - p2) < atr_now * 0.5:
+                if abs(p1 - p2) < atr_now * atr_mult_min:
                     scale_ok = False
             if not scale_ok:
                 continue
@@ -192,6 +194,14 @@ def detect_double(
             q_span = score_similarity(min(span, max_span), max_span, min_span)
             quality = G.combine_quality(
                 (q_price, 0.30), (q_rebound, 0.30), (q_slope, 0.20), (q_span, 0.20))
+            # 分项得分随命中一起落盘 —— 事后可以研究"哪一分项真正预测成功率",
+            # 而不是只有一个无法解释的总分。
+            components = {
+                "价差对称": round(q_price, 4),
+                "反弹幅度": round(q_rebound, 4),
+                "颈线水平": round(q_slope, 4),
+                "形态跨度": round(q_span, 4),
+            }
 
             cand = PatternHit(
                 key=key, found=True, quality=quality,
@@ -203,6 +213,7 @@ def detect_double(
                 ],
                 neckline=neck_val,
                 target=neck_val + (neck_val - base_val) if is_bottom else neck_val - (base_val - neck_val),
+                quality_components=components,
                 meta={
                     "price_diff": round(diff, 4),
                     "rebound": round(rebound, 4),

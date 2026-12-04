@@ -138,8 +138,6 @@ def find_pivots(
     out = out.drop([c for c in ("_win_high", "_win_low", "_prev_high", "_is_high",
                                 "_is_low", "_win_complete", "_i", "_wh", "_wl",
                                 "__single__") if c in out.columns])
-    if symbol_col is None:
-        out = out.drop("__single__")
     return out
 
 

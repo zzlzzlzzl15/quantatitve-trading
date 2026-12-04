@@ -36,6 +36,7 @@ SECTOR_PARQUET = ROOT / "data" / "sector_index" / "daily.parquet"
 CONSTITUENTS = ROOT / "data" / "sector_index" / "constituents.parquet"
 REGIME_CSV = ROOT / "reports" / "market_regime" / "regime_daily.csv"
 SECTOR_EVENTS = ROOT / "reports" / "pattern_events" / "sector_events.parquet"
+SECTOR_BREAKOUTS = ROOT / "reports" / "pattern_events" / "sector_breakouts.parquet"
 DATA = ROOT / "external" / "tick-stock-panel" / "data"
 
 FEE_BUY = 0.0003
@@ -45,6 +46,8 @@ TOP_STOCKS_PER_SECTOR = 2
 MAX_POSITIONS = 5
 HOLD_DAYS = 10
 STOP_LOSS = -0.07
+# 形态突破信号的有效窗口 (交易日): 突破后第 N 个交易日内仍可作为入场依据
+PATTERN_SIGNAL_TTL = 10
 
 # 大盘状态 → (仓位上限, 打法)
 PLAYBOOK = {
@@ -68,6 +71,51 @@ class Position:
     entry_date: date
     shares_value: float
     stop: float
+
+
+def load_pattern_signals() -> pl.DataFrame:
+    """加载板块级颈线突破事件, 并按评分卡标注 (买点 / 回避点 / 无效)。
+
+    只保留**已验证**的 (形态 × 级别) 组合:
+      - VALID_BUY_SIGNALS → 该板块有买入信号 (按权重加分)
+      - AVOID_SIGNALS      → 该板块应回避 (硬剔除)
+      - 其余              → 无统计支撑, 不参与打分
+
+    ⚠️ 事件本身不含未来信息: breakout_date 是收盘确认日, 下单在 T+1 开盘。
+    """
+    from scripts.patterns.signal_scorecard import (
+        AVOID_SIGNALS, VALID_BUY_SIGNALS,
+    )
+    if not SECTOR_BREAKOUTS.exists():
+        return pl.DataFrame()
+
+    ev = pl.read_parquet(SECTOR_BREAKOUTS)
+    if "breakout_date" not in ev.columns:
+        return pl.DataFrame()
+    ev = ev.with_columns(pl.col("breakout_date").cast(pl.Date))
+
+    def _kind(p: str, s: str) -> str:
+        if (p, s) in VALID_BUY_SIGNALS:
+            return "buy"
+        if (p, s) in AVOID_SIGNALS:
+            return "avoid"
+        return "none"
+
+    ev = ev.with_columns(
+        pl.struct(["pattern", "scale"]).map_elements(
+            lambda d: _kind(d["pattern"], d["scale"]), return_dtype=pl.Utf8
+        ).alias("signal_kind")
+    )
+    ev = ev.filter(pl.col("signal_kind") != "none")
+    # 买点权重来自评分卡 (唯一来源)
+    ev = ev.with_columns(
+        pl.struct(["pattern", "scale"]).map_elements(
+            lambda d: float(VALID_BUY_SIGNALS.get((d["pattern"], d["scale"]), 0.0)),
+            return_dtype=pl.Float64,
+        ).alias("weight")
+    )
+    return ev
+
 
 
 def load_regime_map() -> dict[date, str]:
@@ -98,28 +146,60 @@ def load_stock_bars(start: date) -> pl.DataFrame:
 
 
 def compute_sector_scores_day(g: pl.DataFrame, day: date, play: str,
-                                avoid: set[str]) -> list[dict]:
-    """单日板块打分 (g 已过滤到 <=day)。返回候选列表 (可能为空)。"""
+                                avoid: set[str],
+                                pattern_boost: dict[str, float] | None = None,
+                                require_pattern: bool = False) -> pl.DataFrame:
+    """单日板块打分 (g 已过滤到 <=day)。返回按分数降序的候选表 (可能为空)。
+
+    用 group_by 一次算完所有板块的指标, 避免逐板块 filter 的 O(n²) 开销。
+
+    pattern_boost: {板块代码: 形态信号加权分} —— 已验证的买点形态突破加分。
+    require_pattern: True 时, 没有已验证形态信号的板块直接剔除 (纯形态打法)。
+    """
+    if g.height == 0:
+        return pl.DataFrame({"symbol": [], "name": [], "score": []})
+
+    # 每个板块取截至 day 的最后 120 根 bar
+    last = g.group_by("symbol", maintain_order=True).agg([
+        pl.col("name").last(),
+        pl.col("close").tail(120).alias("c"),
+        pl.col("high").tail(120).alias("h"),
+    ])
+    if last.height == 0:
+        return pl.DataFrame({"symbol": [], "name": [], "score": []})
+
     rows = []
-    for r in g.group_by("symbol").last().iter_rows(named=True):
+    for r in last.iter_rows(named=True):
         sym = r["symbol"]
         if sym in avoid:
             continue
-        sg = g.filter(pl.col("symbol") == sym)
-        if sg.height < 120:
+        boost = (pattern_boost or {}).get(sym, 0.0)
+        if require_pattern and boost <= 0:
             continue
-        c = sg["close"]
-        hh120 = sg["high"].tail(120).max()
-        mom20 = c[-1] / c[-21] - 1 if len(c) > 21 else 0.0
-        mom60 = c[-1] / c[-61] - 1 if len(c) > 61 else 0.0
-        dd120 = (hh120 - c[-1]) / hh120 if hh120 else 0.0
+        c, hh = r["c"], r["h"]
+        # 至少需要 61 根 bar 才算得出 60 日动量; 早期样本不足 120 根时
+        # 按实际可用长度计算, 不能直接丢弃 (否则回测前两年空仓)
+        if c is None or len(c) < 61 or hh is None or len(hh) < 61:
+            continue
+        hh120 = max(hh)
+        last_c = c[-1]
+        if not hh120 or last_c is None:
+            continue
+        mom20 = last_c / c[-21] - 1 if len(c) > 21 else 0.0
+        mom60 = last_c / c[-61] - 1 if len(c) > 61 else 0.0
+        dd120 = (hh120 - last_c) / hh120
         if play == "rally":
             score = min(50, dd120 / 0.3 * 50) + max(0, min(50, (mom20 + 0.05) * 500))
         else:
-            near_high = max(0, min(40, (1 - (hh120 - c[-1]) / hh120) / 0.08 * 40))
+            near_high = max(0, min(40, (1 - dd120) / 0.08 * 40))
             score = max(-20, min(60, mom60 * 300)) + near_high
+        # 形态信号加权 (评分卡权重 15~40, 折算成可比的分数增量)
+        score += boost * 2.0
         rows.append({"symbol": sym, "name": r["name"], "score": score})
-    return rows
+
+    if not rows:
+        return pl.DataFrame({"symbol": [], "name": [], "score": []})
+    return pl.DataFrame(rows).sort("score", descending=True)
 
 
 def main() -> None:
@@ -127,10 +207,16 @@ def main() -> None:
     ap.add_argument("--start", default="2022-06-01")
     ap.add_argument("--capital", type=float, default=100000)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--mode", choices=["momentum", "pattern", "hybrid"], default="hybrid",
+                    help="momentum=纯动量(基线); pattern=只买有已验证形态信号的板块; "
+                         "hybrid=形态信号加权 + 动量排序")
+    ap.add_argument("--stop-loss", type=float, default=None,
+                    help="止损比例, 如 -0.07; 默认 -0.07")
     args = ap.parse_args()
 
+    stop_loss = args.stop_loss if args.stop_loss is not None else STOP_LOSS
     start = date.fromisoformat(args.start)
-    print("加载数据 ...", flush=True)
+    print(f"加载数据 ... (模式: {args.mode})", flush=True)
     regime_map = load_regime_map()
     sectors = load_sectors()
     cons = pl.read_parquet(CONSTITUENTS)
@@ -142,13 +228,14 @@ def main() -> None:
     trading_days = [d for d in trading_days if d in stock_days]
     print(f"回测区间 {trading_days[0]} ~ {trading_days[-1]}, {len(trading_days)} 个交易日", flush=True)
 
-    # 预建成分股映射
-    cons_map = cons.group_by("sector").agg(
-        pl.col("thscode").alias("members")).collect() if hasattr(cons, "collect") else cons
-
     # 股票序列字典 (加速)
     print("建立股票索引 ...", flush=True)
-    stock_groups = {s: g for s, g in stocks.group_by("symbol")}
+    # ⚠️ polars 的 group_by 迭代产出的是**元组键** (('000001.SZ',),),
+    #    直接当字符串用会导致 `m in stock_groups` 永远为 False —— 全部选股被跳过。
+    stock_groups = {}
+    for key, g in stocks.group_by("symbol"):
+        sym = key[0] if isinstance(key, tuple) else key
+        stock_groups[sym] = g
     # 名称
     try:
         inst = pl.read_parquet(DATA / "instruments" / "part.parquet").select(["symbol", "name"])
@@ -162,6 +249,17 @@ def main() -> None:
 
     # 板块事件 (回避集合)
     ev = pl.read_parquet(SECTOR_EVENTS) if SECTOR_EVENTS.exists() else None
+
+    # 已验证的板块级形态突破信号 (评分卡白名单)
+    pev = load_pattern_signals()
+    if pev.is_empty():
+        print("⚠️  未找到已验证的形态突破事件, 退化为纯动量模式", flush=True)
+        if args.mode == "pattern":
+            raise SystemExit("pattern 模式需要 sector_breakouts.parquet")
+    else:
+        print(f"形态信号: {pev.height} 条已验证事件 "
+              f"(买点 {pev.filter(pl.col('signal_kind')=='buy').height}, "
+              f"回避 {pev.filter(pl.col('signal_kind')=='avoid').height})", flush=True)
 
     cash = args.capital
     positions: dict[str, Position] = {}
@@ -188,7 +286,7 @@ def main() -> None:
         for sym, pos in list(positions.items()):
             g = stock_groups.get(sym)
             r = g.filter(pl.col("date") == day) if g is not None else None
-            if not r or not r.height:
+            if r is None or r.height == 0:
                 continue
             row = r.row(0, named=True)
             held = (day - pos.entry_date).days
@@ -221,23 +319,54 @@ def main() -> None:
 
         # ── 3. 选股 (仅在需要加仓且有打法时) ──
         if play and held_value < target_value and len(positions) < MAX_POSITIONS:
+            # ⚠️ momentum 模式是**纯基线**: 完全不碰任何形态信号 (加/减分都关掉),
+            #    用来衡量"形态信号"本身的净贡献
+            use_pattern = args.mode in ("pattern", "hybrid")
+
             avoid = set()
-            if ev is not None:
-                # 当日及近5日命中顶部形态的板块
+            if use_pattern and ev is not None:
+                # 当日及近5日命中顶部形态的板块 (v1 形成日事件)
                 recent_avoid = ev.filter(
                     (pl.col("date") <= day) & (pl.col("date") >= day - timedelta(days=10))
                     & (pl.col("pattern").is_in(list(AVOID_PATTERNS))))
                 avoid = set(recent_avoid["symbol"].to_list())
 
-            sector_scores = compute_sector_scores(sectors, day, play, avoid)
+            # 已验证的形态突破信号 (近 PATTERN_SIGNAL_TTL 个交易日内)
+            pattern_boost: dict[str, float] = {}
+            if pev is not None and use_pattern:
+                recent = pev.filter(
+                    (pl.col("breakout_date") <= day)
+                    & (pl.col("breakout_date") >= day - timedelta(days=PATTERN_SIGNAL_TTL * 2))
+                    & (pl.col("signal_kind") == "buy"))
+                for r in recent.iter_rows(named=True):
+                    sym = r["symbol"]
+                    # 取该板块最强的一个信号 (权重最高), 不叠加
+                    if pattern_boost.get(sym, 0.0) < r["weight"]:
+                        pattern_boost[sym] = r["weight"]
+                # 已验证的回避形态 → 硬剔除该板块
+                recent_avoid_p = pev.filter(
+                    (pl.col("breakout_date") <= day)
+                    & (pl.col("breakout_date") >= day - timedelta(days=PATTERN_SIGNAL_TTL * 2))
+                    & (pl.col("signal_kind") == "avoid"))
+                avoid |= set(recent_avoid_p["symbol"].to_list())
+
+            # ⚠️ 必须只喂给打分函数截至 day 的数据 —— 否则会用未来价格选板块 (未来函数)
+            sectors_asof = sectors.filter(pl.col("date") <= day)
+            sector_scores = compute_sector_scores_day(
+                sectors_asof, day, play, avoid,
+                pattern_boost=pattern_boost,
+                require_pattern=(args.mode == "pattern"),
+            )
             top_secs = sector_scores.head(TOP_SECTORS)
 
             # 每个板块选相对强度最好的成分股
             candidates = []
             for sr in top_secs.iter_rows(named=True):
                 sec = sr["symbol"]
-                members = [m for m in sector_members.get(sec, set())
-                           if m in stock_groups and m not in positions]
+                # sorted: set 的迭代顺序不保证, 切片会让"每板块只扫前 60 只"
+                # 的结果随运行变化 —— 排序保证可复现
+                members = sorted(m for m in sector_members.get(sec, set())
+                                 if m in stock_groups and m not in positions)
                 scored = []
                 for m in members[:60]:     # 限制每板块扫描数量
                     g = stock_bars_until(m, day)
@@ -273,7 +402,7 @@ def main() -> None:
                     positions[m] = Position(
                         symbol=m, name=name_map.get(m, m), sector=sec_name,
                         entry=px, entry_date=next_day,
-                        shares_value=spend * (1 - FEE_BUY), stop=px * (1 + STOP_LOSS))
+                        shares_value=spend * (1 - FEE_BUY), stop=px * (1 + stop_loss))
                     held_value = sum(p.shares_value for p in positions.values())
                     if held_value >= target_value:
                         break
@@ -284,7 +413,7 @@ def main() -> None:
         for sym, pos in positions.items():
             g = stock_groups.get(sym)
             r = g.filter(pl.col("date") == day) if g is not None else None
-            if r and r.height:
+            if r is not None and r.height > 0:
                 mv += pos.shares_value * (r["close"][0] / pos.entry)
             else:
                 mv += pos.shares_value
@@ -297,7 +426,7 @@ def main() -> None:
         for sym, pos in list(positions.items()):
             g = stock_groups.get(sym)
             r = g.filter(pl.col("date") == last_day)
-            if r and r.height:
+            if r is not None and r.height > 0:
                 cash += pos.shares_value * (r["close"][0] / pos.entry) * (1 - FEE_SELL)
                 trades.append({"symbol": sym, "name": pos.name, "sector": pos.sector,
                                 "entry_date": pos.entry_date, "entry": pos.entry,
@@ -308,10 +437,11 @@ def main() -> None:
         nav_curve[-1]["cash"] = cash
 
     # ── 绩效 ──
+    # nav 归一化为「净值倍数」(期初 = 1.0), 后续所有指标都基于它
     nav = pl.DataFrame(nav_curve).with_columns(pl.col("nav") / args.capital)
     nav = nav.rename({"literal": "unit"}) if "literal" in nav.columns else nav
     rets = nav["nav"].pct_change().drop_nulls()
-    total_ret = nav["nav"][-1] / args.capital - 1
+    total_ret = nav["nav"][-1] - 1.0          # 净值倍数 - 1 = 总收益率
     days = len(nav)
     ann_ret = (1 + total_ret) ** (252 / max(days, 1)) - 1
     vol = rets.std() * math.sqrt(252) if rets.std() else 0
@@ -324,7 +454,8 @@ def main() -> None:
     print("端到端回测结果 (三层框架)")
     print("=" * 60)
     print(f"区间: {nav['date'][0]} ~ {nav['date'][-1]} ({days} 交易日)")
-    print(f"初始资金: {args.capital:,.0f}  期末净值: {nav['nav'][-1]:,.0f}")
+    print(f"初始资金: {args.capital:,.0f}  期末净值: {nav['nav'][-1]:.4f} "
+          f"(资产 {nav['nav'][-1] * args.capital:,.0f})")
     print(f"总收益: {total_ret:+.2%}")
     print(f"年化收益: {ann_ret:+.2%}")
     print(f"年化波动: {vol:.2%}")
@@ -341,12 +472,36 @@ def main() -> None:
             pl.col("ret").mean().round(4).alias("avg_ret"),
         ]).sort("n", descending=True))
 
+    # 分年度稳健性 —— 防止总收益靠某一年的行情撑起来
+    nav_y = nav.with_columns(pl.col("date").dt.year().alias("year"))
+    yearly = []
+    for year, g in nav_y.group_by("year", maintain_order=True):
+        g = g.sort("date")
+        start_nav = g["nav"][0]
+        end_nav = g["nav"][-1]
+        # 用上一年最后一个净值做基准, 避免漏掉跨年行情
+        prev_rows = nav_y.filter(pl.col("year") < year)
+        base = prev_rows.sort("date")["nav"][-1] if prev_rows.height else 1.0
+        yr_ret = end_nav / base - 1
+        peak = g["nav"].cum_max()
+        ydd = (g["nav"] / peak - 1).min()
+        yearly.append({"year": year, "ret": yr_ret, "maxdd": ydd,
+                       "days": g.height, "nav_end": end_nav})
+    ydf = pl.DataFrame(yearly)
+    print("\n分年度:")
+    for r in ydf.iter_rows(named=True):
+        print(f"  {r['year']}  收益 {r['ret']:>+7.2%}  最大回撤 {r['maxdd']:>7.2%}  "
+              f"{r['days']:>3} 日  年末净值 {r['nav_end']:.4f}")
+    pos_years = (ydf["ret"] > 0).sum()
+    print(f"  → {pos_years}/{ydf.height} 年为正")
+
     out = Path(args.out) if args.out else (
         ROOT / "reports" / "pattern_events" / "e2e_nav.parquet")
     out.parent.mkdir(parents=True, exist_ok=True)
     nav.write_parquet(out)
     if trades:
         pl.DataFrame(trades).write_parquet(out.parent / "e2e_trades.parquet")
+    ydf.write_parquet(out.parent / f"{out.stem}_yearly.parquet")
     print(f"\n已保存 {out}")
 
 

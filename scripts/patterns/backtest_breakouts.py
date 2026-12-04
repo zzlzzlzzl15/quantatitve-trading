@@ -45,6 +45,25 @@ BREAKOUT_PATTERNS = ("double_bottom", "double_top", "head_shoulder_bottom",
                       "inverse_head_shoulders", "triple_bottom", "triple_top",
                       "cup_handle")
 
+# 分片落盘的固定 schema —— 保证空分片/尾部分片也能写出结构一致的 parquet
+_SHARD_SCHEMA = {
+    "symbol": pl.Utf8,
+    "pattern": pl.Utf8,
+    "direction": pl.Utf8,
+    "scale": pl.Utf8,
+    "formed_date": pl.Date,
+    "breakout_date": pl.Date,
+    "wait_days": pl.Int64,
+    "neckline": pl.Float64,
+    "breakout_price": pl.Float64,
+    "height": pl.Float64,
+    "height_pct": pl.Float64,
+    "target": pl.Float64,
+    "volume_ratio": pl.Float64,
+    "volume_confirmed": pl.Boolean,
+    "formed_quality": pl.Float64,
+}
+
 
 def scan_breakouts_one(g: pl.DataFrame, start_date) -> list[dict]:
     """对单标的: 按**每个级别各自的枢轴窗口**检测 formed 形态, 并跟踪其颈线突破。
@@ -185,6 +204,8 @@ def main() -> None:
     if shard_dir:
         shard_dir.mkdir(parents=True, exist_ok=True)
     shard_size = 200
+    # 分片内累计的事件行 (每个分片写一次, 含该分片内所有标的事件)
+    shard_rows: list[dict] = []
 
     for k, sym in enumerate(syms):
         # 分片模式: 已完成的分片直接跳过 (可续跑)
@@ -201,14 +222,24 @@ def main() -> None:
             continue
         rows = scan_breakouts_one(g, start)
         all_rows.extend(rows)
+        if shard_dir:
+            shard_rows.extend(rows)
         if shard_dir and (k + 1) % shard_size == 0:
             shard = shard_dir / f"shard_{k // shard_size:04d}.parquet"
-            pl.DataFrame(rows).write_parquet(shard)
+            # ⚠️ 必须写 shard_rows (本分片累计), 不是 rows (只有最后一个标的的)
+            pl.DataFrame(shard_rows, schema=_SHARD_SCHEMA).write_parquet(shard)
             print(f"  {k+1}/{len(syms)}, 事件 {len(all_rows)}, "
-                  f"{time.time()-t0:.0f}s → {shard.name}", flush=True)
+                  f"{time.time()-t0:.0f}s → {shard.name} ({len(shard_rows)} 行)", flush=True)
+            shard_rows = []
         elif (k + 1) % 100 == 0:
             print(f"  {k+1}/{len(syms)}, breakout 事件 {len(all_rows)}, "
                   f"{time.time()-t0:.0f}s", flush=True)
+
+    # 收尾: 不足一个整分片的剩余行
+    if shard_dir and shard_rows:
+        shard = shard_dir / f"shard_{k // shard_size:04d}.parquet"
+        pl.DataFrame(shard_rows, schema=_SHARD_SCHEMA).write_parquet(shard)
+        print(f"  收尾 {len(shard_rows)} 行 → {shard.name}", flush=True)
 
     res = pl.DataFrame(all_rows) if all_rows else pl.DataFrame()
     print(f"\n完成 {time.time()-t0:.0f}s, breakout 事件 {res.height} 条")

@@ -46,5 +46,13 @@ data/sector_index/
 reports/market_regime/regime_daily.csv
 reports/daily_picks/stocks_*.parquet
 
+# 形态回溯/端到端回测的中间产物 (可由脚本重新生成)
+reports/pattern_events/stock_breakout_shards/
+reports/pattern_events/e2e_*.parquet
+reports/pattern_events/e2e_nav.parquet
+reports/pattern_events/e2e_trades.parquet
+reports/pattern_events/pattern_scale_validation.parquet
+reports/pattern_events/stock_breakouts.parquet
+
 # ===== 开源参考项目 (仅本地研读, GPL 等许可, 不入库) =====
 external/refs/

@@ -116,6 +116,20 @@ META = {
         },
     ],
     # 形态分数只用于排序 (它预测波动率, 不预测方向)
+    # ⚠️ 股票池过滤: 显式排除北交所。
+    # 首次回测 (2022-09-30~2026-11-17, 10 万本金) 334 笔交易 **100% 是北交所股票**,
+    # 总收益 -57.11%。根因是 momentum_20d + vol_ratio_5d 降序排序在宽松股票池里
+    # 必然选出涨跌幅最极端的投机股 —— 北交所 30% 涨跌幅 + 低流动性正好排在最前面。
+    # 引擎默认 basic_filter 含北交所且门槛只有 10 亿市值 / 2000 万成交额, 拦不住。
+    "basic_filter": {
+        "price_min": 5,
+        "price_max": 200,
+        "market_cap_min": 20e8,
+        "amount_min": 1e8,
+        "exclude_st": True,
+        "exclude_new_days": 60,
+        "boards": ["沪主板", "深主板", "创业板", "科创板"],
+    },
     "scoring": {"momentum_20d": 0.6, "vol_ratio_5d": 0.4},
     "order_by": "score",
     "descending": True,

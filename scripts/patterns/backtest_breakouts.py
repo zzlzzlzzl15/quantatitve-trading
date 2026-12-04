@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from datetime import date
@@ -42,9 +43,31 @@ from scripts.patterns.backtest_events import (  # noqa: E402
 
 # 参与颈线突破检验的形态 (有明确颈线的几何形态)
 
-BREAKOUT_PATTERNS = ("double_bottom", "double_top", "head_shoulder_bottom",
-                      "inverse_head_shoulders", "triple_bottom", "triple_top",
-                      "cup_handle")
+BREAKOUT_PATTERNS = (
+    # ── 枢轴点类 (需要 has_new_pivot 才检测, 级别由跨度区间判定) ──
+    "double_bottom", "double_top",
+    "head_shoulder_bottom", "inverse_head_shoulders",
+    "triple_bottom", "triple_top",
+    "cup_handle",
+    "rounding_bottom", "rounding_top",
+    "latent_bottom",
+    # ── 非枢轴类 (每根 K 线都可能成立, 级别固定) ──
+    "v_reversal", "inverted_v_reversal",
+    "ascending_triangle", "descending_triangle",
+    "rising_wedge", "falling_wedge",
+)
+
+# 不依赖枢轴点的形态 —— 必须**每根 K 线**都检测, 否则只在"有新枢轴的日子"
+# 才检测会漏掉大部分成立日。
+NON_PIVOT_PATTERNS = frozenset({"v_reversal", "inverted_v_reversal"})
+
+# 三角形 / 楔形: **需要**枢轴点 (拟合两条边线), 但级别由形态类型固定,
+# 不走跨度区间判定 —— 它们的跨度语义与反转形态不同。
+FIXED_SCALE_PATTERNS = {
+    "v_reversal": "minor", "inverted_v_reversal": "minor",
+    "ascending_triangle": "minor", "descending_triangle": "minor",
+    "rising_wedge": "minor", "falling_wedge": "minor",
+}
 
 # 分片落盘的固定 schema —— 保证空分片/尾部分片也能写出结构一致的 parquet
 _SHARD_SCHEMA = {
@@ -63,6 +86,10 @@ _SHARD_SCHEMA = {
     "volume_ratio": pl.Float64,
     "volume_confirmed": pl.Boolean,
     "formed_quality": pl.Float64,
+    # 可信度分项 (JSON 字符串, 便于落 parquet 又能还原)
+    "quality_components": pl.Utf8,
+    # 突破当日的实际颈线价 (斜颈线时与 neckline 不同)
+    "neckline_at_breakout": pl.Float64,
 }
 
 
@@ -133,7 +160,8 @@ def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") ->
             cur = set()
             for key in BREAKOUT_PATTERNS:
                 hit = last_hit.get(key)
-                if has_new_pivot:
+                # 非枢轴形态必须每根 K 线都检测 (它们不依赖枢轴确认)
+                if has_new_pivot or key in NON_PIVOT_PATTERNS:
                     try:
                         hit = run_detectors(key, seg_c, seg_h, seg_l, seg_v, pl_w, ph_w,
                                            atr_now=atr_series[end] if end < len(atr_series) else 0.0,
@@ -145,12 +173,16 @@ def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") ->
                     continue
                 if hit.neckline is None:
                     continue
-                # 形态跨度必须落在该级别的区间内 (否则属于别的级别)
-                idxs = [p["idx"] for p in hit.points]
-                span = (max(idxs) - min(idxs)) if idxs else 0
-                if span < params["min_span"] or span > params["max_span"]:
-                    continue
-                scale = scale
+                # ── 级别判定 ──
+                # 枢轴类: 跨度必须落在该级别的区间内 (否则属于别的级别)
+                # 非枢轴类: 级别由形态类型固定 (V形跨度短, 走跨度区间会被全滤掉)
+                if key in FIXED_SCALE_PATTERNS:
+                    scale = FIXED_SCALE_PATTERNS[key]
+                else:
+                    idxs = [p["idx"] for p in hit.points]
+                    span = (max(idxs) - min(idxs)) if idxs else 0
+                    if span < params["min_span"] or span > params["max_span"]:
+                        continue
                 cur.add(key)
                 if key in prev:
                     continue
@@ -168,6 +200,9 @@ def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") ->
                     # 绝不能用突破后的收益反推 —— 那是过拟合不是可信度。
                     formed_quality=float(hit.quality),
                     quality_components=dict(getattr(hit, "quality_components", {}) or {}),
+                    scale_override=scale if key in FIXED_SCALE_PATTERNS else None,
+                    # 斜颈线: 三角形/楔形的突破基准线可能是斜线
+                    neckline_slope=float((hit.meta or {}).get("neckline_slope", 0.0) or 0.0),
                 )
                 if ev is not None:
                     rows.append({
@@ -187,8 +222,33 @@ def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") ->
                         "volume_ratio": ev.volume_ratio,
                         "volume_confirmed": ev.is_volume_confirmed,
                         "formed_quality": round(float(hit.quality), 4),
+                        "quality_components": json.dumps(
+                            dict(getattr(hit, "quality_components", {}) or {}),
+                            ensure_ascii=False),
+                        "neckline_at_breakout": (
+                            round(ev.neckline_at_breakout, 4)
+                            if ev.neckline_at_breakout is not None else None
+                        ),
                     })
             prev = cur
+    return rows
+
+
+def _worker_scan(task) -> list[dict]:
+    """并行 worker: 自己取数据 (df 太大不适合 pickle), 扫一批板块。"""
+    syms, start_str, profile, scope = task
+    from datetime import date as _date
+    start = _date.fromisoformat(start_str)
+    df = load_sector_bars() if scope == "sector" else load_stock_bars(start)
+    rows: list[dict] = []
+    for sym in syms:
+        g = df.filter(pl.col("symbol") == sym)
+        if g.height < WINDOW + 45:
+            continue
+        try:
+            rows.extend(scan_breakouts_one(g, start, profile=profile))
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [worker] {sym} 失败: {type(exc).__name__}: {exc}", flush=True)
     return rows
 
 
@@ -201,6 +261,10 @@ def main() -> None:
     ap.add_argument("--shard-dir", default=None,
                     help="分片落盘目录: 每批写一个 parquet 分片, 中断可续跑")
     ap.add_argument("--resume", action="store_true", help="跳过已完成分片")
+    ap.add_argument("--offset", type=int, default=0,
+                    help="跳过前 N 个标的 (配合 --limit 做 shell 分片并行)")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="并行进程数 (已知在 macOS 上 spawn 死锁, 建议用 shell 分片代替)")
     ap.add_argument("--profile", default="default",
                     choices=["default", "wide"],
                     help="检测器参数档位: default = v1 原口径; wide = v2 召回层 (宽松几何)")
@@ -210,6 +274,8 @@ def main() -> None:
     t0 = time.time()
     df = load_sector_bars() if args.scope == "sector" else load_stock_bars(start)
     syms = df["symbol"].unique().sort().to_list()
+    if args.offset:
+        syms = syms[args.offset:]
     if args.limit:
         syms = syms[:args.limit]
     print(f"{args.scope}: {len(syms)} 标的, 截至 {df['date'].max()}", flush=True)
@@ -221,6 +287,32 @@ def main() -> None:
     shard_size = 200
     # 分片内累计的事件行 (每个分片写一次, 含该分片内所有标的事件)
     shard_rows: list[dict] = []
+
+    # ── 并行: 板块之间互相独立, 用进程池并行扫描 ──
+    # 三角形/楔形检测约 5~25 ms/次 (其它形态 0.1~0.2 ms), 单核 710 板块
+    # 约 6.5 小时; 8 进程约 50 分钟。
+    # 每个 worker 自己取数据 (df 太大不适合 pickle 传参)。
+    if args.workers > 1:
+        import multiprocessing as mp
+        n_w = min(args.workers, len(syms))
+        print(f"并行扫描: {n_w} 进程", flush=True)
+        # 按板块分块, 每块内串行 (减少进程间通信)
+        chunk = max(1, len(syms) // (n_w * 4))
+        tasks = [
+            (syms[i:i + chunk], str(start), args.profile, args.scope)
+            for i in range(0, len(syms), chunk)
+        ]
+        # ⚠️ 必须用 spawn 而不是默认的 fork:
+        #    Polars 的线程池在 fork 后会死锁 —— 实测 8 个 worker 全部卡在
+        #    import/读数据阶段 (`-c from`), 主进程 0% CPU, 永不返回。
+        ctx = mp.get_context("spawn")
+        with ctx.Pool(processes=n_w) as pool:
+            for done, rows in enumerate(pool.imap_unordered(_worker_scan, tasks), 1):
+                all_rows.extend(rows)
+                if done % 10 == 0 or done == len(tasks):
+                    print(f"  块 {done}/{len(tasks)}, 事件 {len(all_rows)}, "
+                          f"{time.time()-t0:.0f}s", flush=True)
+        syms = []  # 主循环不再处理
 
     for k, sym in enumerate(syms):
         # 分片模式: 已完成的分片直接跳过 (可续跑)

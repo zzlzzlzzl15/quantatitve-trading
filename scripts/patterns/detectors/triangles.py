@@ -272,44 +272,64 @@ def _detect_continuation(
     n_h = len(pivot_highs)
     n_l = len(pivot_lows)
 
+    # ── 性能: 边线枚举的缓存 ──
+    # 外层 hj × lj 是 O(n_h·n_l) 组合, 但 form_end = max(h_end, l_end) 只有
+    # 少数几个不同取值 —— 相同的 form_end 会算出**完全相同**的边线集合。
+    # 缓存后把 36×2×48 ≈ 3,456 次边线构造降到 ~6×2×48。
+    # 实测三角形/楔形单次检测 74~90 ms (其它形态 0.1~0.2 ms), 慢 400~900 倍;
+    # 710 板块 × 4 形态 × 962 根 ≈ 70 小时, 不缓存不可行。
+    edge_cache: dict[int, tuple[list, list]] = {}
+
+    def _edges_for(form_end: int):
+        cached = edge_cache.get(form_end)
+        if cached is not None:
+            return cached
+        lo_bound = form_end - max_span
+        cand_highs = [p for p in pivot_highs if lo_bound <= p <= form_end]
+        cand_lows = [p for p in pivot_lows if lo_bound <= p <= form_end]
+        if len(cand_highs) < min_touches or len(cand_lows) < min_touches:
+            edge_cache[form_end] = (None, None, None, None, None)
+            return edge_cache[form_end]
+        form_start = min(cand_highs[0], cand_lows[0])
+        span = form_end - form_start
+        if span < min_span or span > max_span:
+            edge_cache[form_end] = (None, None, None, None, None)
+            return edge_cache[form_end]
+        he = _candidate_edges(cand_highs, highs, touch_tol_pct=touch_tol_pct,
+                              envelope="resistance")
+        le = _candidate_edges(cand_lows, lows, touch_tol_pct=touch_tol_pct,
+                              envelope="support")
+        # ⚠️ 形态评估也只取决于 form_end —— 必须一起缓存。
+        #    只缓存边线枚举是不够的: 实测 _eval_wedge 被调用 8,276 次
+        #    (30 次检测 × 276), 每次重算 fit_r2 (378,652 次), 占 91% 耗时。
+        if family == "triangle":
+            ev = _eval_triangle(he, le, highs, lows, form_start=form_start,
+                                form_end=form_end, rising=rising,
+                                min_touches=min_touches,
+                                max_flat_rel_slope=max_flat_rel_slope,
+                                min_converge_ratio=min_converge_ratio)
+        else:
+            ev = _eval_wedge(he, le, highs, lows, form_start=form_start,
+                             form_end=form_end, rising=rising,
+                             min_touches=min_touches,
+                             min_converge_ratio=min_converge_ratio)
+        edge_cache[form_end] = (cand_highs, cand_lows, he, le, ev)
+        return edge_cache[form_end]
+
     # 以形态右端锚点为界, 往前回看若干组合
     for hj in range(n_h - 1, 0, -1):
         h_end = pivot_highs[hj]
         for lj in range(n_l - 1, 0, -1):
             l_end = pivot_lows[lj]
             form_end = max(h_end, l_end)
-            form_start = min(pivot_highs[0], pivot_lows[0])
+            # ⚠️ form_start 必须是**形态实际起点**, 不能取窗口第一个枢轴点
+            #    min(pivot_highs[0], pivot_lows[0]) —— 那会让 span 恒等于
+            #    整个窗口长度, 超出 max_span 后**所有候选都被拒** (实测 0 命中)。
+            cand_highs, cand_lows, high_edges, low_edges, cand = _edges_for(form_end)
+            if high_edges is None:
+                continue
+            form_start = min(cand_highs[0], cand_lows[0])
             span = form_end - form_start
-            if span < min_span or span > max_span:
-                continue
-
-            # 只取右端往前的一段枢轴点作为候选 (形态是"最近形成"的)
-            lo_bound = form_end - max_span
-            cand_highs = [p for p in pivot_highs if lo_bound <= p <= form_end]
-            cand_lows = [p for p in pivot_lows if lo_bound <= p <= form_end]
-            if len(cand_highs) < min_touches or len(cand_lows) < min_touches:
-                continue
-
-            high_edges = _candidate_edges(cand_highs, highs,
-                                          touch_tol_pct=touch_tol_pct,
-                                          envelope="resistance")
-            low_edges = _candidate_edges(cand_lows, lows,
-                                         touch_tol_pct=touch_tol_pct,
-                                         envelope="support")
-
-            if family == "triangle":
-                cand = _eval_triangle(
-                    high_edges, low_edges, highs, lows,
-                    form_start=form_start, form_end=form_end,
-                    rising=rising, min_touches=min_touches,
-                    max_flat_rel_slope=max_flat_rel_slope,
-                    min_converge_ratio=min_converge_ratio)
-            else:
-                cand = _eval_wedge(
-                    high_edges, low_edges, highs, lows,
-                    form_start=form_start, form_end=form_end,
-                    rising=rising, min_touches=min_touches,
-                    min_converge_ratio=min_converge_ratio)
 
             if cand is None:
                 continue

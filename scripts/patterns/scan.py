@@ -36,10 +36,20 @@ from scripts.patterns.detectors.triple import detect_triple  # noqa: E402
 from scripts.patterns.detectors.cup_handle import detect_cup_handle  # noqa: E402
 from scripts.patterns.detectors.latent import detect_latent_bottom, detect_rounding  # noqa: E402
 from scripts.patterns.detectors.base import (  # noqa: E402
-    CUP_HANDLE, DOUBLE_BOTTOM, DOUBLE_TOP, HEAD_SHOULDER_BOTTOM,
-    INVERSE_HEAD_SHOULDER, LATENT_BOTTOM, ROUNDING_BOTTOM, ROUNDING_TOP,
-    TRIPLE_BOTTOM, TRIPLE_TOP,
+    ASCENDING_TRIANGLE, CUP_HANDLE, DESCENDING_TRIANGLE, DOUBLE_BOTTOM,
+    DOUBLE_TOP, FALLING_WEDGE, HEAD_SHOULDER_BOTTOM, INVERSE_HEAD_SHOULDER,
+    INVERTED_V_REVERSAL, LATENT_BOTTOM, RISING_WEDGE, ROUNDING_BOTTOM,
+    ROUNDING_TOP, TRIPLE_BOTTOM, TRIPLE_TOP, V_REVERSAL,
 )
+
+# 不依赖枢轴点的形态 —— 签名是 (closes, highs, lows, volumes, *, key)
+# ⚠️ 三角形/楔形**需要**枢轴点 (用枢轴点拟合两条边线), 不要放进这里
+NON_PIVOT_KEYS = frozenset({V_REVERSAL, INVERTED_V_REVERSAL})
+
+# 三角形 / 楔形: 需要枢轴点, 但级别固定 (不走跨度区间判定)
+TRIANGLE_KEYS = frozenset({
+    ASCENDING_TRIANGLE, DESCENDING_TRIANGLE, RISING_WEDGE, FALLING_WEDGE,
+})
 
 DATA = ROOT / "external" / "tick-stock-panel" / "data"
 SECTOR_PARQUET = ROOT / "data" / "sector_index" / "daily.parquet"
@@ -89,6 +99,29 @@ def run_detectors(key: str, closes, highs, lows, vols, plow, phigh,
     """
     from scripts.patterns.detectors.profiles import params_for
     p = params_for(profile, key)
+
+    # ── 非枢轴类: V 形反转 ──
+    # 签名 (closes, highs, lows, volumes=None, *, key, ...) —— 不吃枢轴点也不吃 opens
+    if key in NON_PIVOT_KEYS:
+        from scripts.patterns.detectors.v_reversal import detect_v_reversal
+        return detect_v_reversal(closes, highs, lows, vols, key=key, atr_now=atr_now, **p)
+
+    # ── 三角形 / 楔形: 需要枢轴点拟合边线, 但级别固定 (跨度区间不适用) ──
+    if key in TRIANGLE_KEYS:
+        from scripts.patterns.detectors.triangles import (
+            detect_ascending_triangle,
+            detect_descending_triangle,
+            detect_falling_wedge,
+            detect_rising_wedge,
+        )
+        fn = {
+            ASCENDING_TRIANGLE: detect_ascending_triangle,
+            DESCENDING_TRIANGLE: detect_descending_triangle,
+            RISING_WEDGE: detect_rising_wedge,
+            FALLING_WEDGE: detect_falling_wedge,
+        }[key]
+        return fn(closes, highs, lows, plow, phigh, key=key, **p)
+
     if key == DOUBLE_BOTTOM:
         return detect_double(closes, highs, lows, plow, phigh, key=DOUBLE_BOTTOM,
                              atr_now=atr_now, **p)

@@ -89,11 +89,15 @@ def detect_v_reversal(
     # 识别日 = 最后一根; 反弹必须已发生 (V 的"右半边")
     # 从最后一根往回找低点, 再往回找下跌起点
     best: PatternHit | None = None
-    span_limit = min(window, n)
+    # ⚠️ 候选低点的搜索范围必须基于**实际窗口长度 n**, 不是 window 参数。
+    #    window 只限制"最多往回看多少根", 而低点必须在**反弹段**里
+    #    (末端往前 max_rebound_bars 根内), 否则 rebound_bars 会算成
+    #    整个窗口长度, 恒超 max_rebound_bars → 全部候选被拒 (实测 0 命中)。
+    span_limit = n
 
-    # 候选低点: 窗口内每个位置
-    trough_hi = max(6, span_limit - 1)
-    trough_lo = max(6, span_limit - max_rebound_bars - 1)
+    # 候选低点: 末端往前 max_rebound_bars 根内 (V 的右半边必须在这之内)
+    trough_hi = n - 3
+    trough_lo = max(6, n - max_rebound_bars - 1)
     for trough in range(trough_hi, trough_lo, -1):
         v_trough = low[trough]
         if v_trough <= 0:

@@ -73,3 +73,5 @@ reports/pattern_events/iso_*.parquet
 reports/pattern_events/rg_*.parquet
 reports/pattern_events/s2_*.parquet
 reports/pattern_events/sc_*.parquet
+external/tick-stock-panel/data/ext_data/ext_strategy_nav/
+external/tick-stock-panel/data/ext_data/ext_strategy_metrics/

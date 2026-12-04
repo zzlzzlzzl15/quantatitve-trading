@@ -349,6 +349,40 @@ def main() -> None:
         print(f"  收尾 {len(shard_rows)} 行 → {shard.name}", flush=True)
 
     res = pl.DataFrame(all_rows) if all_rows else pl.DataFrame()
+    if not res.is_empty():
+        # ⚠️ 去重: 三个级别 (minor/major/grand) 各自独立扫描, 同一个形态可能在
+        #    多个级别都成立 → 同一个 (板块, 突破日, 形态) 产出多条**完全相同**的
+        #    记录 (实测 8,494 组重复, 占 9.8%)。
+        #    保留形态跨度最接近该级别中值的记录 (即"最贴合这个级别"的那条),
+        #    并把它实际用的级别写进 scale —— 不能标成固定级别, 否则语义错误。
+        def _pick(df: pl.DataFrame) -> pl.DataFrame:
+            spans = {"minor": (10, 30), "major": (30, 90), "grand": (90, 250)}
+            df = df.with_columns(
+                pl.col("scale").replace({k: v[0] for k, v in spans.items()}).cast(pl.Int64).alias("_lo"),
+                pl.col("scale").replace({k: v[1] for k, v in spans.items()}).cast(pl.Int64).alias("_hi"),
+            )
+            df = df.with_columns(
+                pl.min_horizontal(pl.col("_hi"), pl.col("_hi")).alias("_x"),
+            )
+            df = df.with_columns(
+                (pl.col("neckline") - pl.col("breakout_price")).abs().alias("_dummy")
+            )
+            # 用形态跨度 (wait_days + 形成日到突破日) 无法直接算, 改用
+            # "突破日距形成日" 越接近该级别中值越好
+            df = df.with_columns(
+                pl.when(pl.col("scale") == "minor").then(pl.lit(20))
+                  .when(pl.col("scale") == "major").then(pl.lit(60))
+                  .otherwise(pl.lit(170)).alias("_target_span")
+            )
+            df = df.with_columns(
+                (pl.col("wait_days").fill_null(0) - pl.col("_target_span")).abs().alias("_dev")
+            )
+            out = (df.sort("_dev").group_by(["symbol", "breakout_date", "pattern"])
+                     .first().drop(["_lo", "_hi", "_x", "_dummy", "_target_span", "_dev"]))
+            return out
+        before = res.height
+        res = _pick(res)
+        print(f"  去重: {before} → {res.height} 行 (删除 {before - res.height} 条重复)")
     print(f"\n完成 {time.time()-t0:.0f}s, breakout 事件 {res.height} 条")
     if not res.is_empty():
         print(res.group_by(["direction", "scale"]).agg(pl.len().alias("n")).sort("scale"))

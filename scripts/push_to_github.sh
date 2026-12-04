@@ -17,16 +17,28 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
 
 # 真实 GitHub IP 候选 (2026-12 实测)。
-# 优先用系统 DNS 解析结果 —— DNS 污染并非一直存在, 有时解析是对的,
-# 此时固定候选列表反而全部失效 (实测 2026-12-04: 候选全挂, DNS 解析出的
-# 20.247.166.64 可用)。所以顺序: 系统 DNS → 候选列表。
+#
+# ⚠️ 为什么候选列表要长: GitHub 的 IP 段很多, 且**同一个段里不同 IP 的可达性
+# 也不一样** —— 实测 2026-12-04: DNS 解析出的 20.247.166.64 TCP 握手超时,
+# 而 140.82.112.3 / 20.27.177.113 / 20.200.245.247 等完全正常。
+# 也就是说"DNS 污染"不是唯一问题, 单个 IP 不可达也很常见。
+# 所以顺序: 系统 DNS → 一批候选, 逐个 HTTPS 探测直到有一个通。
+#
 # 用 _SEP 分隔的字符串而非数组 —— macOS bash 3.2 没有 mapfile, 且 set -u 下
 # 空数组展开会报 unbound variable。
 _SEP="|"
-for _dns_ip in $(dig +short github.com A 2>/dev/null | grep -E '^[0-9]+\.' | head -1); do
+for _dns_ip in $(dig +short github.com A 2>/dev/null | grep -E '^[0-9]+\.' | head -3); do
+  case "$_SEP" in
+    *"|${_dns_ip}|"*) continue ;;
+  esac
   _SEP="${_SEP}${_dns_ip}|"
 done
-for _fixed_ip in 140.82.112.3 140.82.114.3 20.205.243.168 20.27.177.116 20.247.166.64; do
+for _fixed_ip in \
+  140.82.112.3 140.82.113.3 140.82.114.3 140.82.116.3 \
+  20.27.177.113 20.27.177.116 \
+  20.205.243.166 20.205.243.168 \
+  20.200.245.247 20.233.83.145 20.26.156.210 \
+  20.247.166.64 20.6.7.17 20.248.137.48; do
   case "$_SEP" in
     *"|${_fixed_ip}|"*) continue ;;
   esac
@@ -34,6 +46,7 @@ for _fixed_ip in 140.82.112.3 140.82.114.3 20.205.243.168 20.27.177.116 20.247.1
 done
 # 去掉首尾的 "|"
 CANDIDATE_IPS="${_SEP#|}"
+CANDIDATE_IPS="${_SEP%|}"
 CANDIDATE_IPS="${CANDIDATE_IPS%|}"
 IFS='|' read -r -a _IP_LIST <<< "$CANDIDATE_IPS"
 
@@ -44,7 +57,7 @@ fi
 
 pick_ip() {
   for ip in "${_IP_LIST[@]}"; do
-    code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 \
+    code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 8 \
            --resolve "github.com:443:$ip" https://github.com/ 2>/dev/null)
     if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ]; then
       echo "$ip"

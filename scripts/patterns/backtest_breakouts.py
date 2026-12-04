@@ -90,6 +90,10 @@ _SHARD_SCHEMA = {
     "quality_components": pl.Utf8,
     # 突破当日的实际颈线价 (斜颈线时与 neckline 不同)
     "neckline_at_breakout": pl.Float64,
+    # 形态构成点 (K 线图标注用): JSON 字符串, 每项 {date, price, role}
+    "points": pl.Utf8,
+    # 颈线斜率 (每根 K 线的价格变动绝对值; 水平形态为 0)
+    "neckline_slope": pl.Float64,
 }
 
 
@@ -205,6 +209,25 @@ def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") ->
                     neckline_slope=float((hit.meta or {}).get("neckline_slope", 0.0) or 0.0),
                 )
                 if ev is not None:
+                    # ── 形态构成点 (K 线图标注用) ──
+                    # 检测器的 hit.points 里 idx 是**窗口内相对索引** (相对 s = end-WINDOW+1),
+                    # 必须转成**绝对日期**才能落盘 —— 否则前端没法在 K 线上定位。
+                    # 同时把 price 换成该日的实际 high/low (检测器用的是极值点的 high/low,
+                    # 与 K 线的 high/low 一致, 保留即可)。
+                    point_rows = []
+                    for pt in (hit.points or []):
+                        p_idx = int(pt.get("idx", -1))
+                        abs_idx = s + p_idx
+                        if abs_idx < 0 or abs_idx >= len(dates):
+                            continue
+                        p_date = dates[abs_idx]
+                        point_rows.append({
+                            # ⚠️ date 要转成 ISO 字符串 —— datetime.date 不能直接 JSON 序列化
+                            "date": p_date.isoformat() if hasattr(p_date, "isoformat") else str(p_date),
+                            "price": round(float(pt.get("price", 0.0)), 4),
+                            "role": str(pt.get("role", "")),
+                        })
+                    point_rows.sort(key=lambda x: x["date"])
                     rows.append({
                         "symbol": sym,
                         "pattern": key,
@@ -229,6 +252,11 @@ def scan_breakouts_one(g: pl.DataFrame, start_date, profile: str = "default") ->
                             round(ev.neckline_at_breakout, 4)
                             if ev.neckline_at_breakout is not None else None
                         ),
+                        # 构成点: JSON 字符串, 每项 {date, price, role}
+                        "points": json.dumps(point_rows, ensure_ascii=False),
+                        # 颈线在形态末端的斜率 (中继形态用; 水平形态为 0)
+                        "neckline_slope": round(
+                            float((hit.meta or {}).get("neckline_slope", 0.0) or 0.0), 6),
                     })
             prev = cur
     return rows

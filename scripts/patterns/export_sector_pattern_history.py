@@ -110,6 +110,10 @@ def build_history_table(events: pl.DataFrame) -> pl.DataFrame:
         pl.col("volume_ratio").round(2).alias("量比"),
         pl.col("volume_confirmed").alias("放量确认"),
         pl.col("formed_quality").round(4).alias("形态分数"),
+        # 形态构成点 (K 线图标注用): JSON 字符串, 每项 {date, price, role}
+        pl.col("points").alias("构成点"),
+        # 颈线斜率 (每根 K 线的价格变动绝对值; 水平形态为 0)
+        pl.col("neckline_slope").alias("颈线斜率"),
     )
     for h in HORIZONS:
         out = out.with_columns(
@@ -118,7 +122,7 @@ def build_history_table(events: pl.DataFrame) -> pl.DataFrame:
     keep = [
         "板块代码", "板块名称", "分类", "形态", "级别", "方向",
         "形成日", "突破日", "等待天数", "颈线", "突破价", "形态高度占比",
-        "量度目标", "量比", "放量确认", "形态分数",
+        "量度目标", "量比", "放量确认", "形态分数", "构成点", "颈线斜率",
         *[f"前瞻{h}日收益%" for h in HORIZONS],
     ]
     return out.select(keep).sort(["突破日", "板块代码"])

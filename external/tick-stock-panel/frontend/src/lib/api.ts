@@ -4371,11 +4371,37 @@ export const api = {
   extDataList: () =>
     request<{ items: ExtDataConfig[] }>('/api/ext-data'),
 
-  extDataRows: (id: string, opts?: { date?: string; limit?: number; columns?: string[] }) => {
+  extDataRows: (
+    id: string,
+    opts?: {
+      date?: string
+      limit?: number
+      columns?: string[]
+      /**
+       * 服务端过滤, 格式 `字段:值1|值2` (同一字段多值用 | 分隔)。
+       * 后端 /api/ext-data/{id}/rows 已支持, 这里只是把参数透出去 ——
+       * 拉大表(如 81 万行板块 K 线)时用它避免一次拉全量。
+       */
+      filter?: string
+      /** 分页偏移, 配合 limit 使用。 */
+      offset?: number
+      /** 排序字段, 降序加 `:desc`。 */
+      sort?: string
+      /** 时序起始日期 YYYY-MM-DD (含)。 */
+      startDate?: string
+      /** 时序结束日期 YYYY-MM-DD (含)。 */
+      endDate?: string
+    },
+  ) => {
     const qs = new URLSearchParams()
     if (opts?.date) qs.set('date', opts.date)
     if (opts?.limit) qs.set('limit', String(opts.limit))
     if (opts?.columns?.length) qs.set('columns', opts.columns.join(','))
+    if (opts?.filter) qs.set('filter', opts.filter)
+    if (opts?.offset !== undefined) qs.set('offset', String(opts.offset))
+    if (opts?.sort) qs.set('sort', opts.sort)
+    if (opts?.startDate) qs.set('start_date', opts.startDate)
+    if (opts?.endDate) qs.set('end_date', opts.endDate)
     const suffix = qs.toString()
     return request<ExtDataRowsResult>(`/api/ext-data/${encodeURIComponent(id)}/rows${suffix ? `?${suffix}` : ''}`)
   },

@@ -2,6 +2,110 @@
 
 本项目版本号语义：主版本.功能版本.修订号。
 
+## v1.1.1（2026-12-04）
+
+「形态分数控仓 + 市值中性化基准 + **推翻 v1.1.0 的白名单结论**」。
+
+### ⚠️ 推翻的旧结论（最重要）
+
+v1.1.0 与 `docs/STRATEGY_E2E_VALIDATION.md` 声称"形态信号没有过拟合"
+（hybrid **+21.18%**）。**该结论不成立**：形态白名单是从**含测试期的全样本**
+挖出来的（2024-2026 占样本 74%），属于选择偏误。
+
+把白名单放进 walk-forward（每年只用该年之前的数据挖）后：
+
+| 模式 | 全样本白名单 | walk-forward 白名单 | 差异 |
+|---|---:|---:|---:|
+| momentum | -15.00% | -15.00% | — |
+| hybrid | +21.19% | **-9.27%** | **-30.46pp** |
+| pattern | +11.19% | +8.98% | -2.21pp |
+
+旧文档已标注作废并保留原文（判断痕迹比干净的结论更有用）。
+
+### 一、市值中性化基准
+
+- 新增 [scripts/patterns/size_neutral.py](scripts/patterns/size_neutral.py)。
+- **流通股本反推**：`float_shares = volume × 10000 / turnover_rate`
+  （`volume` 单位是手）。实测校验：工商银行 2696.1 vs 实际 2694 亿股 /
+  贵州茅台 12.50 vs 12.56 / 宁德时代 42.61 vs 44 / 平安银行 194.06 vs 194。
+- 历史市值 = 当前流通股本 × 历史收盘价，按交易日分 10 个规模组；
+  事件只跟**同规模组等权**基准比，彻底消除市值因子暴露。
+- ⚠️ 已知局限：用当前股本回溯历史会低估历史上股本更小的股票；
+  对**分组排序**影响有限，绝对市值偏大。
+
+### 二、形态分数 → 等风险仓位（按分数控仓）
+
+- 新增 [scripts/patterns/shape_score.py](scripts/patterns/shape_score.py)。
+- 分数 = `formed_quality / volume_ratio / height_pct / volume_confirmed`
+  四者的**当日横截面分位**均值（0~100）。用分位而非原始值，是因为颈线高度、
+  量比的绝对水平随市场状态漂移。
+- **核心实证：分数稳定预测未来波动率，不预测方向。**
+  - 分数 vs 未来 10 日波动率：top 方向 `height_pct` 逐年 IC
+    **5/5 为正**（+0.427/+0.214/+0.049/+0.169/+0.159）；
+    bottom 方向 composite 4/5 为正。
+  - 分数 vs 超额收益：逐年翻号；walk-forward 选分的测试年 IC 均值 **-0.0001**。
+- 因此用法是**等风险配置**：`权重 ∝ 1 / 预测波动率`。
+  波动率映射表按年滚动拟合，拟合窗口严格早于应用窗口（无未来数据）。
+- 回测开关 `--position-sizing shape_risk`：
+  walk-forward 口径 -9.27% → **-8.47%**（形态信号生效的 2025/2026 各 +0.77pp/+0.39pp）。
+
+### 三、状态条件化（可选开关，默认不启用）
+
+- 新增 [scripts/patterns/regime_conditional.py](scripts/patterns/regime_conditional.py)
+  与 [docs/REGIME_CONDITIONAL_ANALYSIS.md](docs/REGIME_CONDITIONAL_ANALYSIS.md)。
+- **事件研究层面有效**：底部形态在 **S3 准备反弹**状态下 **5/5 年为正**，
+  S2 缩量见底 **0/5 年为正**。walk-forward 状态过滤把 pooled t
+  从 +2.78 提到 **+4.73**，逐年同号从 **1/3 变 3/3**。
+  `abs` 规则（无方向约束）在 2025 折翻号 → **判据必须方向一致**。
+- **但端到端回测无效**：+21.19% → +11.27%。原因是事件池的平均超额 ≠
+  可交易收益，且信号最强的 2024 年在 walk-forward 白名单下挖出空集。
+- 回测开关 `--regime-filter-json`（缺失年份默认 `drop`，保守不交易）。
+
+### 四、机器学习对照
+
+- 新增 [scripts/patterns/ml_shape_model.py](scripts/patterns/ml_shape_model.py)
+  与 [scripts/patterns/ml_shape_model_audit.py](scripts/patterns/ml_shape_model_audit.py)。
+- LightGBM walk-forward：训练内 IC 0.77~0.89 → **样本外 IC 0.014**（与随机无异）。
+- 逐位一致性审计（独立 pandas 实现 + 突破日截断）**60/60 通过 → 无泄漏**，
+  负结论不是假象。
+- 特征重要性 top 全是市场状态类，`pattern`/`scale` 的 gain 垫底。
+
+### 五、借鉴阿布量化 abu（GPL-3.0，只读不抄）
+
+- 新增 [docs/ABU_REFERENCE_NOTES.md](docs/ABU_REFERENCE_NOTES.md)
+  与 [scripts/patterns/wave_zscore.py](scripts/patterns/wave_zscore.py)。
+- abu 的 "wave" 是**波动率度量**不是 K 线形态 —— 与本项目独立得到的结论一致。
+- abu 用**时间序列 z-score**（`score = 0.5 + z/2`，1 年历史，42/84/126 多尺度）；
+  本项目用**横截面分位**（缺陷：依赖当天有多少个事件）。
+- 对比（预测未来波动率，IC 均值）：
+
+  | 方向 | abu 时间序列 z | 本项目横截面分位 |
+  |---|---:|---:|
+  | top | **0.252**（4/4 同号） | 0.052 |
+  | bottom | 0.050，**2024 年 IC=-0.500 反向** | 0.239 |
+
+  **top 方向 abu 明显更好；bottom 方向更危险** —— 预测反了比不预测更糟。
+- ⚠️ "top 用 abu / bottom 用横截面"这个方向性选择**尚未做 walk-forward 验证**，
+  属元层面选择偏误，默认仍用 `combined`（不挑选）。
+
+### 六、面板
+
+- 形态扫描页新增 **形态分数**（0~100）与 **风险权重** 两列。
+- `export_to_tsp_extdata.py` 导出时在**全部**形态事件上计算横截面分位
+  （不能只在最近 30 天里算，否则分数退化成"最近 30 天的相对排名"）。
+
+### 七、关键负面结果（如实记录）
+
+- 17 个 (形态 × 级别) 组合只有 **1 个**符号逐年稳定（`cup_handle|minor`，稳定为负）。
+- Bootstrap：随机抽 5 个顶部形态也能得到 t≈-5.7，"顶部突破后跑输"是普遍效应，
+  不是形态选择的功劳。
+- **动量层本身亏损**（-15.00% vs 基准 +13.96%）—— 目前最大的问题，尚未排查。
+
+### 测试
+
+- `pytest scripts/patterns/tests/ -q` → **47 passed**
+- 前端 `vitest run src/custom/pattern-scan/Page.test.tsx` → **4 passed**
+
 ## v1.1.0（2026-12-03）
 
 「形态引擎 v2 + 面板内形态扫描」。在 v1.0.0 的数据底座上,

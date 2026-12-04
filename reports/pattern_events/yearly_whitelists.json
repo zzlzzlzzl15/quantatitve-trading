@@ -1,0 +1,36 @@
+{
+  "2023": {
+    "buy": [
+      "triple_bottom|grand"
+    ],
+    "avoid": []
+  },
+  "2024": {
+    "buy": [],
+    "avoid": []
+  },
+  "2025": {
+    "buy": [
+      "double_bottom|grand",
+      "double_bottom|major",
+      "double_bottom|minor",
+      "triple_bottom|grand",
+      "triple_bottom|major"
+    ],
+    "avoid": [
+      "double_top|grand",
+      "triple_top|minor"
+    ]
+  },
+  "2026": {
+    "buy": [
+      "double_bottom|major",
+      "double_bottom|minor",
+      "triple_bottom|major"
+    ],
+    "avoid": [
+      "double_top|grand",
+      "triple_top|minor"
+    ]
+  }
+}

@@ -39,7 +39,6 @@ const SCALE_CN: Record<string, string> = {
 const VERIFIED_BUY = new Set(['三尊底|major', '双底|minor', '双底|major'])
 const VERIFIED_AVOID = new Set([
   '三重顶|minor', '双顶|grand', '双顶|major', '双顶|minor', '三重顶|grand',
-  '倒头肩(反马鞍)|major',
 ])
 
 function num(v: unknown): number {
@@ -182,6 +181,7 @@ export function PatternScan() {
               <th className="px-3 py-2 text-right font-medium">突破价</th>
               <th className="px-3 py-2 text-right font-medium">形态高度</th>
               <th className="px-3 py-2 text-right font-medium">量比</th>
+              <th className="px-3 py-2 text-right font-medium">形态分数</th>
               <th className="px-3 py-2 text-left font-medium">放量</th>
             </tr>
           </thead>
@@ -208,6 +208,11 @@ export function PatternScan() {
                 <td className="px-3 py-1.5 text-right tabular-nums">{num(r['突破价']).toFixed(2)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{fmtStockPct(num(r['形态高度']))}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{num(r['量比']).toFixed(2)}</td>
+                <td className="px-3 py-1.5 text-right tabular-nums">
+                  <span title="形态几何质量综合分 (0~100)。分数高 → 后续波动大 → 仓位应小。">
+                    {num(r['形态分数']).toFixed(1)}
+                  </span>
+                </td>
                 <td className="px-3 py-1.5">
                   {r['放量确认'] === true ? (
                     <span className="text-bull">是</span>
@@ -219,7 +224,7 @@ export function PatternScan() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-3 py-6 text-center text-muted">
+                <td colSpan={11} className="px-3 py-6 text-center text-muted">
                   {query.isLoading ? '加载中…' : '暂无符合条件的形态突破'}
                 </td>
               </tr>
@@ -230,11 +235,12 @@ export function PatternScan() {
 
       <p className="text-xs text-muted">
         买点为颈线放量突破日 (T) 的 T+1 开盘, 持有 5~10 日。
-        <span className="text-foreground">有效性强烈依赖 (形态 × 级别) 组合</span>:
-        已验证正向 (三尊底,major) t=+4.12 / (双底,minor) t=+3.13;
-        已验证回避 (三重顶,minor) t=-6.75 / (双顶,grand) t=-6.50。
-        「未验证」的组合无统计支撑, 不应单独作为决策依据。
-        检验与口径见 docs/PATTERN_V2_BREAKOUT_VALIDATION.md。
+        <span className="text-foreground">形态分数</span>是形态几何质量的连续分 (0~100),
+        它稳定预测后续波动率但不预测方向, 因此用于**等风险仓位** (分数高 → 仓位小)。
+        「已验证」标记表示该 (形态 × 级别) 组合通过过统计检验, 但组合级 t 值逐年会翻号,
+        不能单独作为决策依据。
+        检验口径见 docs/PATTERN_V2_BREAKOUT_VALIDATION.md,
+        分数与仓位口径见 docs/SHAPE_SCORE_POSITION_SIZING.md。
       </p>
     </div>
   )

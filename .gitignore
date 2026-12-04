@@ -56,3 +56,20 @@ reports/pattern_events/stock_breakouts.parquet
 
 # ===== 开源参考项目 (仅本地研读, GPL 等许可, 不入库) =====
 external/refs/
+reports/pattern_events/*_size_neutral.parquet
+reports/pattern_events/pattern_t_by_year.parquet
+reports/pattern_events/scorecard_robustness.parquet
+reports/pattern_events/walkforward_scorecard.parquet
+reports/pattern_events/ml_walkforward_*.parquet
+reports/pattern_events/v11_*.parquet
+reports/pattern_events/wf_*.parquet
+reports/pattern_events/final_*.parquet
+reports/pattern_events/abl_*.parquet
+reports/pattern_events/regime_conditional*.parquet
+reports/pattern_events/regime_conditional*.parquet
+reports/pattern_events/wave_zscore.parquet
+reports/pattern_events/score_walkforward.parquet
+reports/pattern_events/iso_*.parquet
+reports/pattern_events/rg_*.parquet
+reports/pattern_events/s2_*.parquet
+reports/pattern_events/sc_*.parquet

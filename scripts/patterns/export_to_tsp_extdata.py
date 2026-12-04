@@ -55,6 +55,8 @@ FIELDS = [
     ("量度目标", "float64", "量度目标"),
     ("量比", "float64", "量比"),
     ("放量确认", "boolean", "放量确认"),
+    ("形态分数", "float64", "形态分数"),
+    ("风险权重", "float64", "风险权重"),
     ("成分股数", "int64", "成分股数"),
 ]
 
@@ -74,6 +76,15 @@ def main() -> None:
     for c in ("formed_date", "breakout_date"):
         if c in ev.columns and ev.schema.get(c) != pl.Date:
             ev = ev.with_columns(pl.col(c).cast(pl.Date))
+
+    # ── 形态分数 (连续 0~100) 与等风险权重 ──
+    # ⚠️ 横截面分位必须在**全部**事件上算, 不能只在导出的最近 N 天里算,
+    #    否则"分数"变成"最近 30 天里的相对排名", 失去跨期可比性。
+    from scripts.patterns.shape_score import add_shape_scores
+    ev = add_shape_scores(ev)
+    # 风险权重: 分数高 → 预测波动大 → 仓位小 (分数→波动率的映射见 shape_score.py)
+    ev = ev.with_columns(
+        (1.0 / pl.col("shape_score").clip(20.0, 90.0) * 55.0).alias("风险权重"))
 
     if args.scope == "sector":
         cat = pl.read_parquet(ROOT / "data" / "sector_index" / "catalog.parquet").rename(
@@ -109,10 +120,13 @@ def main() -> None:
         pl.col("target").round(3).alias("量度目标"),
         pl.col("volume_ratio").round(3).alias("量比"),
         pl.col("volume_confirmed").alias("放量确认"),
+        pl.col("shape_score").round(1).alias("形态分数"),
+        pl.col("风险权重").round(3).alias("风险权重"),
     ])
     df = df.with_columns(
         pl.col("symbol").replace_strict(member_count, default=0).alias("成分股数"))
-    df = df.select([f[0] for f in FIELDS]).sort(["突破日", "量比"], descending=[True, True])
+    df = df.select([f[0] for f in FIELDS]).sort(
+        ["突破日", "形态分数"], descending=[True, True])
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -126,7 +140,10 @@ def main() -> None:
         "description": (
             "日本蜡烛图经典形态的颈线放量突破扫描结果。买入候选=底部形态放量突破颈线"
             "(5-10日短线); 回避=顶部形态放量跌破颈线。"
-            "判据与检验见 docs/PATTERN_V2_BREAKOUT_VALIDATION.md"),
+            "形态分数=四个形态几何特征的当日横截面分位均值(0~100), "
+            "该分数稳定预测后续波动率(不预测方向), 用于等风险仓位。"
+            "判据与检验见 docs/PATTERN_V2_BREAKOUT_VALIDATION.md, "
+            "分数口径见 docs/SHAPE_SCORE_POSITION_SIZING.md"),
         "symbol_map": {"type": "mapped", "col": "symbol"},
         "code_map": {"type": "computed", "from": "symbol", "method": "strip_exchange"},
         "market_level": False,
@@ -141,7 +158,8 @@ def main() -> None:
     print(f"  放量确认比例 {df['放量确认'].mean():.1%}")
     print(f"  最新突破日 {df['突破日'].max()}")
     print("\n样例:")
-    print(df.head(6).select(["name", "形态", "级别", "方向", "突破日", "颈线", "量比"]))
+    print(df.head(6).select(
+        ["name", "形态", "级别", "方向", "突破日", "颈线", "量比", "形态分数"]))
 
 
 if __name__ == "__main__":

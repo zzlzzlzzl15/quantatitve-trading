@@ -75,3 +75,5 @@ reports/pattern_events/s2_*.parquet
 reports/pattern_events/sc_*.parquet
 external/tick-stock-panel/data/ext_data/ext_strategy_nav/
 external/tick-stock-panel/data/ext_data/ext_strategy_metrics/
+external/tick-stock-panel/data/sector_pattern_signal/
+external/tick-stock-panel/data/sector_constituents/

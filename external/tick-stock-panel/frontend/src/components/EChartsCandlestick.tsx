@@ -388,32 +388,60 @@ function buildOption(
             label: { show: false }, z: 100, zlevel: 10,
           })
         } else {
+          // 买点 (above=true): 用**向上箭头**明确表达"站上颈线 = 买入",
+          // 与卖点的向下箭头对称。之前是透明圆点 + 顶部文字, 不够醒目。
           markPointData.push({
-            name: m.date, coord: [m.date, d.high],
-            symbol: 'circle', symbolSize: 12, symbolOffset: [0, -2],
-            itemStyle: { color: 'transparent' },
+            name: m.date, coord: [m.date, d.low],
+            symbol: 'arrow', symbolSize: 14, symbolRotate: 0,
+            symbolOffset: [0, '-18%'],
+            itemStyle: { color: dotColor },
             label: {
-              show: true, formatter: m.label ?? '', position: 'top', distance: 0,
-              color: dotColor, fontSize: 10, fontWeight: 'normal',
+              show: true, formatter: m.label ?? '',
+              position: 'bottom', distance: 10,
+              color: dotColor, fontSize: 10, fontWeight: 'bold',
               fontFamily: 'JetBrains Mono, monospace',
+              backgroundColor: 'rgba(0,0,0,0.35)',
+              padding: [2, 4],
+              borderRadius: 2,
             },
             z: 100, zlevel: 10,
           })
         }
       } else {
+        // 卖点 (sell) 与其它 neutral 标记分开画:
+        //   - 卖点用**向下箭头**, 明确表达"跌破颈线 = 卖出/回避"
+        //   - 箭头锚在 K 线上沿, 向下指; 标签放在箭头下方 (position: bottom)
+        // ⚠️ 旧实现 symbolOffset 用 '-60%' (往上移) 配 position 'top',
+        //    标签会落进 K 线实体里被蜡烛挡住 —— 卖点因此"看不见"。
+        const markerColor = isBuy ? THEME.bull : isSell ? THEME.bear : CT().text
         markPointData.push({
           name: m.label ?? '',
           coord: [m.date, isBuy ? d.low : d.high],
-          symbol: 'arrow', symbolSize: 12,
-          symbolRotate: isBuy ? 0 : 180,
-          symbolOffset: isBuy ? [0, '60%'] : [0, '-60%'],
-          itemStyle: { color: isBuy ? THEME.bull : isSell ? THEME.bear : CT().text },
-          label: {
-            show: !!m.label, formatter: m.label ?? '',
-            position: isBuy ? 'bottom' : 'top', distance: 8,
-            color: CT().text, fontSize: 10,
-            fontFamily: 'JetBrains Mono, monospace',
+          symbol: isSell ? 'arrow' : 'circle',
+          symbolSize: isSell ? 14 : 10,
+          symbolRotate: isSell ? 180 : 0,
+          // 卖点箭头向下: 锚点在上沿, 偏移量用正百分比往下推
+          symbolOffset: isSell ? [0, '18%'] : [0, '-14%'],
+          itemStyle: {
+            color: markerColor,
+            borderColor: isSell ? markerColor : 'transparent',
+            borderWidth: isSell ? 1 : 0,
           },
+          label: {
+            show: !!m.label,
+            formatter: m.label ?? '',
+            position: isSell ? 'bottom' : 'bottom',
+            distance: isSell ? 10 : 6,
+            color: markerColor,
+            fontSize: 10,
+            fontWeight: isSell ? 'bold' : 'normal',
+            fontFamily: 'JetBrains Mono, monospace',
+            backgroundColor: 'rgba(0,0,0,0.35)',
+            padding: [2, 4],
+            borderRadius: 2,
+          },
+          z: 100,
+          zlevel: 10,
         })
       }
     }

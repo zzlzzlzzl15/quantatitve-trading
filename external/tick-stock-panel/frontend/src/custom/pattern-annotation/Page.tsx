@@ -267,15 +267,20 @@ export function PatternAnnotation() {
         kind: 'neutral',
         label: p.role,
         color: ROLE_COLOR[p.role] ?? '#7f8c8d',
+        above: true,   // 构成点画在 K 线上方, 不与买/卖点箭头抢位置
       })
     }
 
-    // ── 突破点 ──
+    // ── 突破点 (买点/卖点) ──
+    // ⚠️ 标签文案必须**一眼可辨**: 「买点」/「卖点」用箭头+文字双通道表达。
+    //   - 买点: 向上箭头 (above=true → 图上锚在 K 线下沿, 箭头朝上)
+    //   - 卖点: 向下箭头 (above=false → 锚在上沿, 箭头朝下)
     if (bdate) {
+      const price = num(pickedRow['突破价'])
       mk.push({
         date: bdate,
         kind: isBottom ? 'buy' : 'sell',
-        label: `${isBottom ? '突破买点' : '跌破卖点'} ${num(pickedRow['突破价']).toFixed(1)}`,
+        label: isBottom ? `▲ 买点 ${price.toFixed(1)}` : `▼ 卖点 ${price.toFixed(1)}`,
         color,
         above: isBottom,
       })
@@ -307,16 +312,26 @@ export function PatternAnnotation() {
       pl.push({ value: target, label: '量度目标', color: '#7f8c8d' })
     }
 
-    // ── 时间窗: 以形态区间为中心 ──
+    // ── 时间窗: 必须覆盖**所有构成点** ──
+    // ⚠️ 形成日 (formed_date) 是**扫描日** —— 形态被检测到的那天, 不是
+    //    "最后一个构成点"。实测它比最后一个构成点晚 3~99 天 (中位 20 天),
+    //    因为枢轴点要右侧若干根才确认。
+    //    所以不能用 [形成日, 突破日] 定窗口 —— 顶部形态的构成点散布在更早,
+    //    会被裁掉 (实测 300/300 个顶部形态的构成点超出该区间)。
+    //    正确做法: 窗口 = [最早构成点, 突破日] 再两侧留白。
     let vis = ohlc
-    if (fdate && bdate) {
-      const i0 = ohlc.findIndex((d) => d.date >= fdate)
-      const i1 = ohlc.findIndex((d) => d.date >= bdate)
+    const pointDates = parsePoints(pickedRow['构成点']).map((p) => p.date)
+    const allDates = [...pointDates, fdate, bdate].filter(Boolean)
+    if (allDates.length) {
+      const lo = allDates.reduce((a, b) => (a < b ? a : b))
+      const hi = allDates.reduce((a, b) => (a > b ? a : b))
+      const i0 = ohlc.findIndex((d) => d.date >= lo)
+      const i1 = ohlc.findIndex((d) => d.date >= hi)
       if (i0 >= 0 && i1 >= 0) {
         const pad = Math.floor(windowBars / 2)
-        const s = Math.max(0, i0 - pad)
+        const st = Math.max(0, i0 - pad)
         const e = Math.min(ohlc.length, i1 + pad + 1)
-        vis = ohlc.slice(s, e)
+        vis = ohlc.slice(st, e)
       }
     }
     return { markers: mk, priceLines: pl, visibleOHLC: vis }

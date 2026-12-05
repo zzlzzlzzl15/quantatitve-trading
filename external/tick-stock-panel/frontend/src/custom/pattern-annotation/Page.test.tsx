@@ -208,7 +208,7 @@ it('默认是买点页, 标注底部形态的构成点', async () => {
   expect(labels).toContain('底1')
   expect(labels).toContain('中间反弹高点')
   expect(labels).toContain('底2')
-  expect(labels).toContain('突破买点')
+  expect(labels).toContain('▲ 买点')
   expect(labels).not.toContain('顶1')
 })
 
@@ -224,9 +224,31 @@ it('切到卖点页后标注顶部形态', async () => {
   const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
   expect(labels).toContain('顶1')
   expect(labels).toContain('中间回撤低点')
-  expect(labels).toContain('跌破卖点')
+  expect(labels).toContain('▼ 卖点')
   expect(labels).not.toContain('底1')
   expect(text()).toContain('卖点（回避/做空）')
+})
+
+it('买点与卖点的箭头方向相反 (above 标记)', async () => {
+  mount()
+  await flushAll()
+  // 买点页: 突破点 above=true (图上锚在 K 线下沿, 箭头朝上)
+  const buyChart = container.querySelector('[data-testid="chart"]')
+  expect(buyChart).toBeTruthy()
+  const buyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    (b.textContent ?? '').includes('买点 ('),
+  )
+  const sellBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    (b.textContent ?? '').includes('卖点 ('),
+  )
+  expect(buyBtn).toBeTruthy()
+  expect(sellBtn).toBeTruthy()
+  // 卖点页的标签必须是 ▼ 卖点 (向下箭头)
+  act(() => sellBtn!.click())
+  await flushAll()
+  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
+  expect(labels).toContain('▼ 卖点')
+  expect(labels).not.toContain('▲ 买点')
 })
 
 it('买点/卖点分段控件显示各自的数量', async () => {

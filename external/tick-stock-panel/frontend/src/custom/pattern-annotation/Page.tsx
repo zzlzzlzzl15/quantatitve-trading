@@ -20,7 +20,10 @@
  */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, AlertTriangle, Layers, Search, ChevronRight } from 'lucide-react'
+import {
+  RefreshCw, AlertTriangle, Layers, Search, ChevronRight,
+  TrendingUp, TrendingDown,
+} from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { SectionTitle } from '@/components/dashboard/shared'
@@ -88,6 +91,9 @@ export function PatternAnnotation() {
   const [keyword, setKeyword] = useState('')
   const [sector, setSector] = useState('')
   // ── ② 选形态 ──
+  // 买点(底部形态突破颈线) / 卖点(顶部形态跌破颈线) 分开选 —— 两者量相当,
+  // 但混在一起时用户看不出方向差异, 所以做成一级分段控件。
+  const [side, setSide] = useState<'bottom' | 'sell'>('bottom')
   const [patternFilter, setPatternFilter] = useState('')
   const [scaleFilter, setScaleFilter] = useState('')
   const [dirFilter, setDirFilter] = useState('')
@@ -138,12 +144,17 @@ export function PatternAnnotation() {
   })
 
   // 该板块的形态事件
+  //
+  // ⚠️ 排序: ext-data 表按 (symbol, 突破日) 物理排序, 但**同一突破日内**的
+  //    多个形态顺序不确定; 而且默认取第一行会落在"最早的形态"上。
+  //    显式用 sort=突破日:desc 拿最新的, 避免列表看起来像空的。
   const eventsQ = useQuery({
     queryKey: ['pattern-annotation', 'events', activeSector],
     queryFn: () =>
       api.extDataRows(HISTORY_ID, {
         limit: 2000,
         filter: `板块代码:${activeSector}`,
+        sort: '突破日:desc',
       }) as Promise<{ rows?: Row[]; total?: number }>,
     enabled: !!activeSector,
   })
@@ -155,12 +166,18 @@ export function PatternAnnotation() {
     const filtered = allEvents.filter((r) => {
       if (patternFilter && String(r['形态'] ?? '') !== patternFilter) return false
       if (scaleFilter && String(r['级别'] ?? '') !== scaleFilter) return false
+      // side 是主筛选: 买点只显示底部形态, 卖点只显示顶部形态
+      const isBottom = String(r['方向'] ?? '').startsWith('底部')
+      if (side === 'bottom' && !isBottom) return false
+      if (side === 'sell' && isBottom) return false
       if (dirFilter && !String(r['方向'] ?? '').startsWith(dirFilter)) return false
       if (yearFilter && !String(r['突破日'] ?? '').startsWith(yearFilter)) return false
       return true
     })
     return groupByBreakout(filtered)
-  }, [allEvents, patternFilter, scaleFilter, dirFilter, yearFilter])
+    // ⚠️ side 必须在依赖里 —— 它参与过滤 (买点只显示底部形态)。
+    //    漏掉会导致切买点/卖点时 groups 不重算, 界面看起来没反应。
+  }, [allEvents, patternFilter, scaleFilter, dirFilter, yearFilter, side])
 
   // 筛选项 (从实际数据取)
   const filterOptions = useMemo(() => {
@@ -182,15 +199,39 @@ export function PatternAnnotation() {
     }
   }, [allEvents])
 
-  // 选中的事件 (默认: 最新一个)
+  // 买点/卖点的数量 (用于分段控件上的计数)
+  const sideCounts = useMemo(() => {
+    let bottom = 0
+    let sell = 0
+    for (const r of allEvents) {
+      if (String(r['方向'] ?? '').startsWith('底部')) bottom += 1
+      else sell += 1
+    }
+    return { bottom, sell }
+  }, [allEvents])
+
+  // 选中的事件 (默认: 当前方向里最新的一个)
+  //
+  // ⚠️ 关键: 买点(底部形态) 与 卖点(顶部形态) 必须**分开选**。
+  //    数据里两者都存在且量相当 (底部 40,078 / 顶部 31,675), 但默认取
+  //    "最新日期的第一行" 时, 顶部形态在行情末期更密集 (2026-12-04:
+  //    顶部 86 个 vs 底部 12 个), 于是默认几乎总是落在卖点上 —— 而用户
+  //    的直觉是"先看买点"。所以默认按当前 side 选。
   const pickedRow = useMemo(() => {
     if (!groups.length) return null
     if (picked) {
       const hit = allEvents.find((r) => eventKey(r) === picked)
       if (hit) return hit
     }
+    // groups 已按日期倒序; 在当前方向里找第一个
+    for (const g of groups) {
+      for (const r of g.rows) {
+        if (side === 'bottom' && String(r['方向'] ?? '').startsWith('底部')) return r
+        if (side === 'sell' && !String(r['方向'] ?? '').startsWith('底部')) return r
+      }
+    }
     return groups[0].rows[0]
-  }, [groups, picked, allEvents])
+  }, [groups, picked, allEvents, side])
 
   // ── K 线 + 单一形态的标注 ──
   const ohlc = useMemo<OHLC[]>(() => {
@@ -339,6 +380,40 @@ export function PatternAnnotation() {
         <span className="text-xs text-muted">
           共 {candidatesQ.data?.total ?? 0} 个事件 · {candidates.length} 个板块可选
         </span>
+      </div>
+
+      {/* ── 买/卖 分段控件 (一级筛选) ── */}
+      <div className="inline-flex overflow-hidden rounded-btn border border-border self-start">
+        <button
+          type="button"
+          onClick={() => {
+            setSide('bottom')
+            setPicked('')
+          }}
+          className={cn(
+            'inline-flex h-8 items-center gap-1.5 px-4 text-xs',
+            side === 'bottom' ? 'bg-elevated text-bull' : 'text-muted hover:text-foreground',
+          )}
+        >
+          <TrendingUp className="h-3.5 w-3.5" />
+          买点 (底部形态突破颈线)
+          <span className="tabular-nums">{sideCounts.bottom}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSide('sell')
+            setPicked('')
+          }}
+          className={cn(
+            'inline-flex h-8 items-center gap-1.5 border-l border-border px-4 text-xs',
+            side === 'sell' ? 'bg-elevated text-bear' : 'text-muted hover:text-foreground',
+          )}
+        >
+          <TrendingDown className="h-3.5 w-3.5" />
+          卖点 (顶部形态跌破颈线)
+          <span className="tabular-nums">{sideCounts.sell}</span>
+        </button>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[300px_1fr]">

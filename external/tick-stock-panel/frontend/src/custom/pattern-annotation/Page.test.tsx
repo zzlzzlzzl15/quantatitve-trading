@@ -200,22 +200,40 @@ it('默认只画一个形态: 颈线只有 1 条', async () => {
   expect(lineCount).toBe(2)
 })
 
-it('默认只标注选中形态的构成点', async () => {
+it('默认是买点页, 标注底部形态的构成点', async () => {
   mount()
   await flushAll()
   const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
-  // 最新的形态是双顶 (2024-04-18) → 只应有它的 3 个构成点 + 1 个跌破点
-  expect(labels).toContain('顶1')
-  expect(labels).toContain('中间回撤低点')
-  expect(labels).not.toContain('底1')
+  // 买点页默认选中双底 (2024-03-10)
+  expect(labels).toContain('底1')
+  expect(labels).toContain('中间反弹高点')
+  expect(labels).toContain('底2')
+  expect(labels).toContain('突破买点')
+  expect(labels).not.toContain('顶1')
 })
 
-it('顶部形态标注为卖点', async () => {
+it('切到卖点页后标注顶部形态', async () => {
   mount()
   await flushAll()
+  const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+    (b.textContent ?? '').includes('卖点'),
+  )
+  expect(btn).toBeTruthy()
+  act(() => btn!.click())
+  await flushAll()
   const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
+  expect(labels).toContain('顶1')
+  expect(labels).toContain('中间回撤低点')
   expect(labels).toContain('跌破卖点')
+  expect(labels).not.toContain('底1')
   expect(text()).toContain('卖点（回避/做空）')
+})
+
+it('买点/卖点分段控件显示各自的数量', async () => {
+  mount()
+  await flushAll()
+  expect(text()).toContain('买点 (底部形态突破颈线)')
+  expect(text()).toContain('卖点 (顶部形态跌破颈线)')
 })
 
 it('详情面板显示关键字段', async () => {

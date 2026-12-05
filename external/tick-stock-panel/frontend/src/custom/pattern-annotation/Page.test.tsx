@@ -7,13 +7,9 @@ import { api } from '@/lib/api'
 import { PatternAnnotation } from './Page'
 
 /**
- * ECharts 需要 canvas, jsdom 不支持 (getContext 未实现) —— 这里把图表组件
- * mock 掉, 测试只验证**标注数据的组装逻辑** (marker / priceLine / 表格),
- * 图表渲染本身由真实环境验证。
- *
- * mock 里暴露两个计数:
- *   marker-count  标注点数量
- *   line-count    线条数量 (颈线 + 量度目标)
+ * ECharts 需要 canvas, jsdom 不支持 (getContext 未实现) —— 把图表组件 mock 掉,
+ * 测试只验证**标注数据的组装逻辑** (marker / priceLine / 表格)。
+ * mock 暴露: marker-count 标注点数, line-count 线条数, marker-labels 标签列表。
  */
 vi.mock('@/components/EChartsCandlestick', async () => {
   const React = await import('react')
@@ -37,14 +33,14 @@ vi.mock('@/components/EChartsCandlestick', async () => {
 })
 
 /**
- * mock 数据:
- *   - 两个板块, 第二个形态事件更多 (测候选排序)
- *   - 一个板块在同一天有 2 个形态 (测按突破日分组)
- *   - 底部形态 (双底) 与顶部形态 (双顶) —— 测买卖点文案不同
+ * mock 数据 (v2: 全量形态标注)
+ *   - 一个板块, 多个形态 (跨日期)
+ *   - 底部形态 (双底) 与顶部形态 (双顶) 各一
+ *   - 用来验证: 全量标注 / 默认不标买卖点 / 形态名标签 / 降噪
  */
-const KLINE_ROWS = Array.from({ length: 200 }, (_, i) => {
-  const d = new Date(2024, 0, 1 + i)
-  const base = 100 + Math.sin(i / 6) * 4 + i * 0.05
+const KLINE_ROWS = Array.from({ length: 400 }, (_, i) => {
+  const d = new Date(2023, 0, 1 + i)
+  const base = 100 + Math.sin(i / 8) * 4 + i * 0.03
   return {
     symbol: '881101.TI', date: d.toISOString().slice(0, 10),
     open: base, high: base + 1.2, low: base - 1.2, close: base + 0.4,
@@ -55,53 +51,42 @@ const KLINE_ROWS = Array.from({ length: 200 }, (_, i) => {
 const EVENTS_ROWS = [
   {
     板块代码: '881101.TI', 板块名称: '种植业与林业', 分类: '行业',
-    形态: '双底', 级别: '小形态', 方向: '底部(做多候选)',
-    形成日: '2024-02-20', 突破日: '2024-03-10',
+    形态: 'double_bottom', 级别: '小形态', 方向: '底部(做多候选)',
+    形成日: '2023-02-20', 突破日: '2023-03-10',
     颈线: 103.5, 突破价: 104.2, 形态高度占比: 0.08, 量度目标: 106.7,
     量比: 1.8, 放量确认: true, 形态分数: 0.72, 颈线斜率: 0,
     构成点: JSON.stringify([
-      { date: '2024-02-05', price: 99.5, role: '底1' },
-      { date: '2024-02-14', price: 103.4, role: '中间反弹高点' },
-      { date: '2024-03-01', price: 100.1, role: '底2' },
+      { date: '2023-02-05', price: 99.5, role: '底1' },
+      { date: '2023-02-14', price: 103.4, role: '中间反弹高点' },
+      { date: '2023-03-01', price: 100.1, role: '底2' },
     ]),
     '前瞻5日收益%': 1.1, '前瞻10日收益%': 2.5, '前瞻20日收益%': 3.2, '前瞻40日收益%': -0.8,
   },
   {
     板块代码: '881101.TI', 板块名称: '种植业与林业', 分类: '行业',
-    形态: '头肩底', 级别: '小形态', 方向: '底部(做多候选)',
-    形成日: '2024-03-15', 突破日: '2024-03-10',
-    颈线: 102.0, 突破价: 104.3, 形态高度占比: 0.09, 量度目标: 105.2,
-    量比: 1.6, 放量确认: true, 形态分数: 0.65, 颈线斜率: 0,
-    构成点: JSON.stringify([
-      { date: '2024-02-20', price: 100.2, role: '左肩' },
-      { date: '2024-02-25', price: 98.1, role: '头' },
-      { date: '2024-03-05', price: 100.4, role: '右肩' },
-    ]),
-    '前瞻5日收益%': 0.8, '前瞻10日收益%': 1.9, '前瞻20日收益%': 2.4, '前瞻40日收益%': 1.1,
-  },
-  {
-    板块代码: '881101.TI', 板块名称: '种植业与林业', 分类: '行业',
-    形态: '双顶', 级别: '大形态', 方向: '顶部(回避/做空)',
-    形成日: '2024-04-01', 突破日: '2024-04-18',
+    形态: 'double_top', 级别: '大形态', 方向: '顶部(回避/做空)',
+    形成日: '2023-04-01', 突破日: '2023-04-18',
     颈线: 106.0, 突破价: 105.4, 形态高度占比: 0.12, 量度目标: 103.2,
     量比: 1.3, 放量确认: false, 形态分数: 0.55, 颈线斜率: 0,
     构成点: JSON.stringify([
-      { date: '2024-04-05', price: 106.5, role: '顶1' },
-      { date: '2024-04-10', price: 104.2, role: '中间回撤低点' },
-      { date: '2024-04-15', price: 105.8, role: '顶2' },
+      { date: '2023-04-05', price: 106.5, role: '顶1' },
+      { date: '2023-04-10', price: 104.2, role: '中间回撤低点' },
+      { date: '2023-04-15', price: 105.8, role: '顶2' },
     ]),
     '前瞻5日收益%': -2.0, '前瞻10日收益%': -4.5, '前瞻20日收益%': -6.0, '前瞻40日收益%': -8.0,
   },
-]
-
-const STATS_ROWS = [
   {
-    形态: '双底', 级别: '小形态', 方向: '底部(做多候选)', 事件数: 3495,
-    '10日胜率%': 51.2, '10日平均收益%': 1.107, '10日t值': 6.67, '10日逐年为正': '3/5',
-  },
-  {
-    形态: '双顶', 级别: '大形态', 方向: '顶部(回避/做空)', 事件数: 22,
-    '10日胜率%': 50.0, '10日平均收益%': -0.405, '10日t值': -0.6, '10日逐年为正': '0/1',
+    板块代码: '881101.TI', 板块名称: '种植业与林业', 分类: '行业',
+    形态: 'triple_bottom', 级别: '小形态', 方向: '底部(做多候选)',
+    形成日: '2023-05-05', 突破日: '2023-05-25',
+    颈线: 108.2, 突破价: 109.0, 形态高度占比: 0.06, 量度目标: 109.6,
+    量比: 1.1, 放量确认: false, 形态分数: 0.44, 颈线斜率: 0,
+    构成点: JSON.stringify([
+      { date: '2023-05-08', price: 106.1, role: '底1' },
+      { date: '2023-05-15', price: 108.1, role: '反弹1' },
+      { date: '2023-05-20', price: 106.9, role: '底2' },
+    ]),
+    '前瞻5日收益%': 0.4, '前瞻10日收益%': 0.9, '前瞻20日收益%': 1.2, '前瞻40日收益%': 0.6,
   },
 ]
 
@@ -129,7 +114,6 @@ async function flush() {
   })
 }
 
-/** 候选板块是异步加载的 → 需要多冲一轮才能看到最终渲染。 */
 async function flushAll() {
   await flush()
   await flush()
@@ -138,6 +122,22 @@ async function flushAll() {
 
 function text() {
   return container.textContent ?? ''
+}
+
+/**
+ * React 受控 checkbox: 直接设 `el.checked = x` 不会触发 onChange
+ * (React 用 value tracker 比较, 发现值没变就跳过) —— 必须走原生 setter
+ * 再派发 change 事件。
+ */
+function toggleCheckbox(el: HTMLInputElement, value = !el.checked) {
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype, 'checked',
+  )?.set
+  act(() => {
+    setter?.call(el, value)
+    el.dispatchEvent(new Event('click', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })
 }
 
 beforeEach(() => {
@@ -157,14 +157,7 @@ beforeEach(() => {
       return Promise.resolve({ rows: [], total: 0 }) as never
     }
     if (id === 'ext_sector_pattern_history') {
-      const f = opts?.filter ?? ''
-      if (f.includes('板块代码:881101.TI')) {
-        return Promise.resolve({ rows: EVENTS_ROWS, total: EVENTS_ROWS.length }) as never
-      }
       return Promise.resolve({ rows: EVENTS_ROWS, total: EVENTS_ROWS.length }) as never
-    }
-    if (id === 'ext_sector_pattern_stats') {
-      return Promise.resolve({ rows: STATS_ROWS, total: STATS_ROWS.length }) as never
     }
     return Promise.resolve({ rows: [], total: 0 }) as never
   })
@@ -176,118 +169,104 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('渲染板块选择器', async () => {
+it('渲染板块选择器与全量 K 线', async () => {
   mount()
   await flushAll()
   expect(text()).toContain('种植业与林业')
-  expect(text()).toContain('881101.TI')
+  expect(text()).toContain('400 根')
 })
 
-it('事件列表按突破日分组 (同日多形态折叠)', async () => {
-  mount()
-  await flushAll()
-  // 2024-03-10 有 2 个形态 → 应显示「2 个形态」
-  expect(text()).toContain('2 个形态')
-  // 分组头显示日期
-  expect(text()).toContain('2024-03-10')
-})
-
-it('默认只画一个形态: 颈线只有 1 条', async () => {
-  mount()
-  await flushAll()
-  const lineCount = Number(container.querySelector('[data-testid="line-count"]')?.textContent ?? '0')
-  // 颈线 + 量度目标 = 2 条 (不是几十条)
-  expect(lineCount).toBe(2)
-})
-
-it('默认是买点页, 标注底部形态的构成点', async () => {
+it('标注该板块所有形态的构成点 (不是只画一个)', async () => {
   mount()
   await flushAll()
   const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
-  // 买点页默认选中双底 (2024-03-10)
-  expect(labels).toContain('底1')
-  expect(labels).toContain('中间反弹高点')
-  expect(labels).toContain('底2')
+  // 3 个形态 × 3 个构成点 = 9 个标注点
+  const count = Number(container.querySelector('[data-testid="marker-count"]')?.textContent ?? '0')
+  expect(count).toBe(9)
+  expect(labels).toContain('双底·底1')
+  expect(labels).toContain('双顶·顶1')
+  expect(labels).toContain('三尊底·底1')
+})
+
+it('画出所有形态的颈线', async () => {
+  mount()
+  await flushAll()
+  const lines = Number(container.querySelector('[data-testid="line-count"]')?.textContent ?? '0')
+  // 3 个形态各 1 条颈线 (默认不画量度目标)
+  expect(lines).toBe(3)
+})
+
+it('默认不标买卖点 (R2)', async () => {
+  mount()
+  await flushAll()
+  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
+  expect(labels).not.toContain('买点')
+  expect(labels).not.toContain('卖点')
+  // 开关默认关闭
+  const boxes = Array.from(container.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
+  const tradeBox = boxes.find((b) => b.parentElement?.textContent?.includes('显示买卖点'))
+  expect(tradeBox?.checked).toBe(false)
+})
+
+it('开启"显示买卖点"后画出 ▲买点 / ▼卖点', async () => {
+  mount()
+  await flushAll()
+  const boxes = Array.from(container.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
+  const tradeBox = boxes.find((b) => b.parentElement?.textContent?.includes('显示买卖点'))
+  expect(tradeBox).toBeTruthy()
+  toggleCheckbox(tradeBox!)
+  await flushAll()
+  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
   expect(labels).toContain('▲ 买点')
-  expect(labels).not.toContain('顶1')
+  expect(labels).toContain('▼ 卖点')
 })
 
-it('切到卖点页后标注顶部形态', async () => {
+it('关闭"显示形态标注"后不画任何标注', async () => {
   mount()
   await flushAll()
-  const btn = Array.from(container.querySelectorAll('button')).find((b) =>
-    (b.textContent ?? '').includes('卖点'),
-  )
-  expect(btn).toBeTruthy()
-  act(() => btn!.click())
+  const boxes = Array.from(container.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
+  const annBox = boxes.find((b) => b.parentElement?.textContent?.includes('显示形态标注'))
+  toggleCheckbox(annBox!)
+  await flushAll()
+  const count = Number(container.querySelector('[data-testid="marker-count"]')?.textContent ?? '0')
+  const lines = Number(container.querySelector('[data-testid="line-count"]')?.textContent ?? '0')
+  expect(count).toBe(0)
+  expect(lines).toBe(0)
+})
+
+it('形态筛选器生效', async () => {
+  mount()
+  await flushAll()
+  const selects = Array.from(container.querySelectorAll('select')) as HTMLSelectElement[]
+  const patSel = selects.find((s) => Array.from(s.options).some((o) => o.text === '全部形态'))
+  expect(patSel).toBeTruthy()
+  act(() => {
+    patSel!.value = 'double_bottom'
+    patSel!.dispatchEvent(new Event('change', { bubbles: true }))
+  })
   await flushAll()
   const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
-  expect(labels).toContain('顶1')
-  expect(labels).toContain('中间回撤低点')
-  expect(labels).toContain('▼ 卖点')
-  expect(labels).not.toContain('底1')
-  expect(text()).toContain('卖点（回避/做空）')
+  expect(labels).toContain('双底')
+  expect(labels).not.toContain('双顶')
 })
 
-it('买点与卖点的箭头方向相反 (above 标记)', async () => {
+it('事件列表列出全部形态, 点选后显示详情', async () => {
   mount()
   await flushAll()
-  // 买点页: 突破点 above=true (图上锚在 K 线下沿, 箭头朝上)
-  const buyChart = container.querySelector('[data-testid="chart"]')
-  expect(buyChart).toBeTruthy()
-  const buyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-    (b.textContent ?? '').includes('买点 ('),
-  )
-  const sellBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-    (b.textContent ?? '').includes('卖点 ('),
-  )
-  expect(buyBtn).toBeTruthy()
-  expect(sellBtn).toBeTruthy()
-  // 卖点页的标签必须是 ▼ 卖点 (向下箭头)
-  act(() => sellBtn!.click())
+  expect(text()).toContain('双底')
+  expect(text()).toContain('双顶')
+  expect(text()).toContain('三尊底')
+  // 点第一行 → 详情
+  const rows = Array.from(container.querySelectorAll('tbody tr')) as HTMLElement[]
+  act(() => rows[0].click())
   await flushAll()
-  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
-  expect(labels).toContain('▼ 卖点')
-  expect(labels).not.toContain('▲ 买点')
-})
-
-it('买点/卖点分段控件显示各自的数量', async () => {
-  mount()
-  await flushAll()
-  expect(text()).toContain('买点 (底部形态突破颈线)')
-  expect(text()).toContain('卖点 (顶部形态跌破颈线)')
-})
-
-it('详情面板显示关键字段', async () => {
-  mount()
-  await flushAll()
-  expect(text()).toContain('形成日')
-  expect(text()).toContain('突破日')
-  expect(text()).toContain('颈线')
   expect(text()).toContain('量度目标')
-  expect(text()).toContain('形态分数')
-  expect(text()).toContain('构成点')
-  expect(text()).toContain('前瞻10日')
+  expect(text()).toContain('颈线斜率')
 })
 
-it('显示该形态类别的历史表现摘要', async () => {
+it('说明触控板手势', async () => {
   mount()
   await flushAll()
-  expect(text()).toContain('该形态类别的历史表现')
-  expect(text()).toContain('10日胜率')
-})
-
-it('说明只画一个形态的原因', async () => {
-  mount()
-  await flushAll()
-  expect(text()).toContain('只画一个形态')
-})
-
-it('extDataRows 透传 filter 参数', async () => {
-  mount()
-  await flushAll()
-  const calls = (api.extDataRows as unknown as ReturnType<typeof vi.fn>).mock.calls
-  const filters = calls.map((c: any[]) => c[1]?.filter).filter(Boolean)
-  expect(filters.some((f: string) => f.includes('symbol:'))).toBe(true)
-  expect(filters.some((f: string) => f.includes('板块代码:'))).toBe(true)
+  expect(text()).toContain('双指上下滑=缩放')
+  expect(text()).toContain('左右滑=翻历史')
 })

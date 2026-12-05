@@ -381,11 +381,24 @@ function buildOption(
       if (m.above) {
         const dotColor = m.color ?? (isBuy ? '#FACC15' : CT().text)
         if (compact) {
+          // compact (K线多时): 只画点, 标签隐藏。
+          // ⚠️ 但**形态标注**场景下标签是核心信息 (要看形态叫什么) ——
+          //    全部隐藏会让"全量标注"变成一堆无名的点。
+          //    所以这里保留标签, 靠 compact 控制字号 (10 → 8) 而不是关掉。
+          const keepLabel = m.keepLabel === true
           markPointData.push({
             name: m.date, coord: [m.date, d.high],
-            symbol: 'circle', symbolSize: 4, symbolOffset: [0, -10],
+            symbol: 'circle', symbolSize: keepLabel ? 5 : 4,
+            symbolOffset: [0, -10],
             itemStyle: { color: dotColor, cursor: 'pointer' },
-            label: { show: false }, z: 100, zlevel: 10,
+            label: keepLabel
+              ? {
+                  show: true, formatter: m.label ?? '', position: 'top', distance: 0,
+                  color: dotColor, fontSize: 8, fontWeight: 'normal',
+                  fontFamily: 'JetBrains Mono, monospace',
+                }
+              : { show: false },
+            z: 100, zlevel: 10,
           })
         } else {
           // 买点 (above=true): 用**向上箭头**明确表达"站上颈线 = 买入",
@@ -1052,6 +1065,49 @@ export function EChartsCandlestick({
     }
     chart.getZr().on('dblclick', handlePriceDoubleClick)
 
+    // ── 触控板手势: 双指上下滑=缩放, 双指左右滑=前后翻历史 ──
+    //
+    // ⚠️ 为什么必须自己接管:
+    //    ECharts 5.6 的 RoamController 只读 `wheelDelta` (标量),
+    //    **完全忽略 deltaX**。而 zrender 的 getWheelDeltaMayPolyfill 把
+    //    deltaX 折叠进 zrDelta 时**丢掉了方向** —— 于是
+    //    `if (wheelDelta === 0) return;` 会把纯水平滑动直接丢弃。
+    //    macOS 触控板双指左右滑 → deltaX≠0 / deltaY=0 → ECharts 收不到。
+    //
+    //    所以这里在 zrender 层监听原始 wheel, 按 deltaX/deltaY 分流:
+    //      - ctrlKey (捏合缩放) → 放行给 ECharts 原生 pinch
+    //      - |deltaX| > |deltaY|  → 平移 (dispatchAction dataZoom)
+    //      - 否则                 → 缩放 (垂直滚轮, 交给 ECharts)
+    const zr = chart.getZr()
+    const handleTrackpadWheel = (e: any) => {
+      const ev = e?.event ?? e
+      const deltaX = typeof ev?.deltaX === 'number' ? ev.deltaX : 0
+      const deltaY = typeof ev?.deltaY === 'number' ? ev.deltaY : 0
+      // 捏合缩放: 交给 ECharts 原生处理
+      if (ev?.ctrlKey) return
+      // 纯水平滑动 → 平移
+      if (Math.abs(deltaX) > Math.abs(deltaY) && deltaX !== 0) {
+        ev.preventDefault?.()
+        ev.stopPropagation?.()
+        const opt = chart.getOption() as any
+        const zoom = opt?.dataZoom?.[0]
+        if (!zoom) return
+        const total = dataRef.current.length
+        if (!total) return
+        // 一次滑动平移 8% 的可视窗口
+        const span = zoom.end - zoom.start
+        const shift = (deltaX > 0 ? -1 : 1) * span * 0.08
+        let start = zoom.start + shift
+        let end = zoom.end + shift
+        if (start < 0) { end -= start; start = 0 }
+        if (end > 100) { start -= end - 100; end = 100 }
+        start = Math.max(0, start)
+        end = Math.min(100, end)
+        chart.dispatchAction({ type: 'dataZoom', start, end })
+      }
+    }
+    zr.on('wheel', handleTrackpadWheel)
+
     // dataZoom → 只更新 ref，不触发 React re-render
     // compact 变化时需要增量更新 markPoint
     chart.on('dataZoom', () => {
@@ -1080,6 +1136,7 @@ export function EChartsCandlestick({
       hoverEl.removeEventListener('mouseenter', handlePointerEnter)
       hoverEl.removeEventListener('mouseleave', handlePointerLeave)
       chart.getZr().off('dblclick', handlePriceDoubleClick)
+      chart.getZr().off('wheel', handleTrackpadWheel)
       ro.disconnect()
       chart.dispose()
       chartRef.current = null

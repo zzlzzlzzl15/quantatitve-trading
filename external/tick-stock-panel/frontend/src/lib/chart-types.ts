@@ -34,6 +34,12 @@ export interface ChartMarker {
   color?: string
   /** 明确的异动来源，避免把策略买卖点按颜色猜成涨停或炸板。 */
   event?: 'limit_up' | 'broken_limit_up' | 'limit_down' | 'limit_down_recovery'
+  /**
+   * K 线密集 (compact) 时是否**保留**标签。
+   * 默认 false —— 密集时隐藏标签是降噪手段。
+   * 形态标注场景下标签是核心信息 (要看形态叫什么), 所以置 true。
+   */
+  keepLabel?: boolean
 }
 
 export type DailyMarkerStyle = 'label' | 'candle'

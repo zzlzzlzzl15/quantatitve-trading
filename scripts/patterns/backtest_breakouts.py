@@ -38,7 +38,7 @@ from scripts.patterns.detectors.breakout import (  # noqa: E402
     SCALE_PARAMS, find_breakout,
 )
 from scripts.patterns.backtest_events import (  # noqa: E402
-    WINDOW, load_sector_bars, load_stock_bars,
+    WINDOW, load_index_bars, load_sector_bars, load_stock_bars,
 )
 
 # 参与颈线突破检验的形态 (有明确颈线的几何形态)
@@ -267,7 +267,12 @@ def _worker_scan(task) -> list[dict]:
     syms, start_str, profile, scope = task
     from datetime import date as _date
     start = _date.fromisoformat(start_str)
-    df = load_sector_bars() if scope == "sector" else load_stock_bars(start)
+    if scope == "sector":
+        df = load_sector_bars()
+    elif scope == "index":
+        df = load_index_bars()
+    else:
+        df = load_stock_bars(start)
     rows: list[dict] = []
     for sym in syms:
         g = df.filter(pl.col("symbol") == sym)
@@ -282,7 +287,8 @@ def _worker_scan(task) -> list[dict]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scope", choices=["sector", "stock"], default="sector")
+    ap.add_argument("--scope", choices=["sector", "stock", "index"], default="sector",
+                    help="index=三大指数 (大盘形态), sector=板块, stock=个股")
     ap.add_argument("--start", default="2021-12-01")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default=None)
@@ -300,7 +306,12 @@ def main() -> None:
 
     start = date.fromisoformat(args.start)
     t0 = time.time()
-    df = load_sector_bars() if args.scope == "sector" else load_stock_bars(start)
+    if args.scope == "sector":
+        df = load_sector_bars()
+    elif args.scope == "index":
+        df = load_index_bars()
+    else:
+        df = load_stock_bars(start)
     syms = df["symbol"].unique().sort().to_list()
     if args.offset:
         syms = syms[args.offset:]

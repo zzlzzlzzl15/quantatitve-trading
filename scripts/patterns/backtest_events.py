@@ -54,6 +54,32 @@ def load_stock_bars(start: date) -> pl.DataFrame:
     return df.sort(["symbol", "date"])
 
 
+def load_index_bars(symbols: list[str] | None = None) -> pl.DataFrame:
+    """三大指数日线 (上证/深证/创业板) —— 供大盘形态扫描用。
+
+    指数数据在 TSP 的 kline_index_daily 分区里 (与板块的 sector_index 不同源),
+    按 date 分区存储, 每个分区几行。
+    """
+    import glob
+
+    root = ROOT / "external" / "tick-stock-panel" / "data" / "kline_index_daily"
+    want = symbols or ["000001.SH", "399001.SZ", "399006.SZ"]
+    frames = []
+    for path in sorted(glob.glob(str(root / "date=*" / "part.parquet"))):
+        try:
+            d = pl.read_parquet(
+                path, columns=["symbol", "date", "open", "high", "low", "close", "volume"]
+            )
+        except Exception:  # noqa: BLE001 — 分区可能缺列或损坏, 跳过
+            continue
+        frames.append(d.filter(pl.col("symbol").is_in(want)))
+    if not frames:
+        return pl.DataFrame()
+    return (pl.concat(frames, how="diagonal_relaxed")
+            .with_columns(pl.col("date").cast(pl.Date))
+            .sort(["symbol", "date"]))
+
+
 def load_sector_bars() -> pl.DataFrame:
     df = pl.read_parquet(SECTOR_PARQUET).rename({"thscode": "symbol"})
     return df.select(["symbol", "date", "open", "high", "low", "close", "volume"]) \

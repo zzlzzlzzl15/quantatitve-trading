@@ -188,9 +188,17 @@ def detect_v_reversal(
         cand = PatternHit(
             key=key, found=True, quality=quality,
             points=[
-                {"idx": start, "price": closes[start], "role": "下跌起点"},
-                {"idx": trough, "price": closes[trough], "role": "V 型底" if is_bottom else "倒 V 顶"},
-                {"idx": len(c) - 1, "price": closes[-1], "role": "反弹末端"},
+                # ⚠️ 角色名必须按方向区分, 不能沿用底部 V 的命名:
+                #   底部 V: 下跌起点 → V 型底 → 反弹末端
+                #   顶部倒 V: 上涨起点 → 倒 V 顶 → 下跌末端
+                # 旧实现两个方向都用 "下跌起点/反弹末端", 导致倒 V 的语义反了
+                # (实测倒 V 只有 451 个事件 vs V 形 4130 个, 差 9 倍)。
+                {"idx": start, "price": closes[start],
+                 "role": "下跌起点" if is_bottom else "上涨起点"},
+                {"idx": trough, "price": closes[trough],
+                 "role": "V 型底" if is_bottom else "倒 V 顶"},
+                {"idx": len(c) - 1, "price": closes[-1],
+                 "role": "反弹末端" if is_bottom else "下跌末端"},
             ],
             neckline=neck_val,
             target=target,

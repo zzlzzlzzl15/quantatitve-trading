@@ -19,7 +19,7 @@
  * - 构成点按**形态族**着色, 同族同色
  * - 形态名只在放大后显示 (点多时隐藏, 只留点)
  */
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   RefreshCw, AlertTriangle, Layers, Search, TrendingUp, TrendingDown,
@@ -103,8 +103,10 @@ export function PatternAnnotation() {
   const [yearFilter, setYearFilter] = useState('')
   const [dirFilter, setDirFilter] = useState('')
   const [visibleBars, setVisibleBars] = useState(400)
-  // ── 详情 ──
+  // ── 详情 + 图上定位 ──
   const [picked, setPicked] = useState('')
+  // 传给图表的定位请求 (点形态 → 图跳过去)
+  const [focusRange, setFocusRange] = useState<{ startDate: string; endDate: string } | null>(null)
 
   const candidatesQ = useQuery({
     queryKey: ['pattern-annotation', 'candidates'],
@@ -200,16 +202,26 @@ export function PatternAnnotation() {
    * - 颈线: 所有形态的颈线, 细虚线 + 低透明度 (降噪)
    * - 买点/卖点: 默认关 (R2), 开启时才画箭头
    */
+  // 选中的形态 (详情) —— 必须定义在 markers 之前, 因为标注高亮要用它
+  const pickedRow = useMemo(() => {
+    if (!picked) return null
+    return allEvents.find((r) => eventKey(r) === picked) ?? null
+  }, [picked, allEvents])
+
   const { markers, priceLines } = useMemo(() => {
     const mk: ChartMarker[] = []
     const pl: ChartPriceLine[] = []
     const dateSet = new Set(ohlc.map((d) => d.date))
+
+    const pickedKey = picked ? pickedRow ? eventKey(pickedRow) : '' : ''
 
     if (showAnnotations) {
       for (const r of filtered) {
         const pattern = String(r['形态'] ?? '')
         const famColor = FAMILY_COLOR[pattern] ?? '#7f8c8d'
         const label = PATTERN_CN[pattern] ?? pattern
+        // 选中的形态高亮 (加粗标签 + 更亮的点), 其余保持低干扰
+        const isPicked = pickedKey !== '' && eventKey(r) === pickedKey
 
         // 构成点 (画在 K 线上方, 不与买卖点箭头抢位置)
         // 标签用「形态名·角色」, 这样即使 dense 模式也认得出是哪个形态的点。
@@ -218,8 +230,8 @@ export function PatternAnnotation() {
           mk.push({
             date: p.date,
             kind: 'neutral',
-            label: `${label}·${p.role}`,
-            color: ROLE_COLOR[p.role] ?? famColor,
+            label: isPicked ? `▶ ${label}·${p.role}` : `${label}·${p.role}`,
+            color: isPicked ? '#f1c40f' : (ROLE_COLOR[p.role] ?? famColor),
             above: true,
             keepLabel: true,
           })
@@ -230,18 +242,20 @@ export function PatternAnnotation() {
         const slope = num(r['颈线斜率'])
         if (neck > 0) {
           const bdate = String(r['突破日'] ?? '')
+          const lineColor = isPicked ? '#f1c40f' : famColor
+          const lineLabel = isPicked ? `▶ ${label}` : label
           if (Math.abs(slope) > 1e-6) {
             const idx = ohlc.findIndex((d) => d.date === bdate)
             const startIdx = Math.max(0, idx - 60)
             pl.push({
               value: neck,
-              label,
-              color: famColor,
+              label: lineLabel,
+              color: lineColor,
               start: ohlc[startIdx]?.date,
               end: bdate,
             })
           } else {
-            pl.push({ value: neck, label, color: famColor })
+            pl.push({ value: neck, label: lineLabel, color: lineColor })
           }
         }
       }
@@ -266,13 +280,32 @@ export function PatternAnnotation() {
     }
 
     return { markers: mk, priceLines: pl }
-  }, [filtered, ohlc, showAnnotations, showTradePoints])
+  }, [filtered, ohlc, showAnnotations, showTradePoints, picked, pickedRow])
 
-  // 选中的形态 (详情)
-  const pickedRow = useMemo(() => {
-    if (!picked) return null
-    return allEvents.find((r) => eventKey(r) === picked) ?? null
-  }, [picked, allEvents])
+  /**
+   * 点某个形态 → 图上定位过去。
+   * 区间 = [最早构成点, 突破日] —— 构成点才是形态的几何主体, 只定位到突破日
+   * 会看不到形态长什么样。
+   */
+  const locateTo = useCallback((r: Row | null) => {
+    if (!r) {
+      setFocusRange(null)
+      return
+    }
+    const pts = parsePoints(r['构成点']).map((p) => p.date)
+    const bdate = String(r['突破日'] ?? '')
+    const fdate = String(r['形成日'] ?? '')
+    const all = [...pts, bdate, fdate].filter(Boolean)
+    if (!all.length) return
+    const lo = all.reduce((a, b) => (a < b ? a : b))
+    const hi = all.reduce((a, b) => (a > b ? a : b))
+    setFocusRange({ startDate: lo, endDate: hi })
+  }, [])
+
+  // 选中变化时自动定位 (放在 pickedRow 之后)
+  useEffect(() => {
+    locateTo(pickedRow)
+  }, [pickedRow, locateTo])
 
   const stats = useMemo(() => {
     const bottom = filtered.filter((r) => String(r['方向'] ?? '').startsWith('底部')).length
@@ -416,6 +449,7 @@ export function PatternAnnotation() {
             showInfoBar={false}
             visibleBars={visibleBars}
             symbol={activeSector}
+            focusRange={focusRange}
           />
         ) : (
           <div className="py-16 text-center text-sm text-muted">
@@ -473,7 +507,10 @@ export function PatternAnnotation() {
                 return (
                   <tr
                     key={key}
-                    onClick={() => setPicked(key)}
+                    onClick={() => {
+                      setPicked(key)
+                      locateTo(r)
+                    }}
                     className={cn(
                       'cursor-pointer border-t border-border/50',
                       picked === key ? 'bg-elevated' : 'hover:bg-elevated/40',

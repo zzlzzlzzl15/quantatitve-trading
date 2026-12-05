@@ -104,6 +104,12 @@ export interface DailyChartProps {
   volumeCompare?: VolumeCompareConfig
   /** 加入自选日 (北京时间 YYYY-MM-DD); 有值且落在当前区间内时, 主图画一条「自选」竖虚线 */
   addedDate?: string | null
+  /**
+   * 外部命令图表定位到某个日期区间。
+   * 用途: 页面上点击某个形态 → 图上自动缩放+平移到该形态所在位置。
+   * 值变化时生效 (相同值不重复触发, 避免用户手势被覆盖)。
+   */
+  focusRange?: { startDate: string; endDate: string } | null
 }
 
 export type ChartRenderer = 'echarts' | 'lightweight'

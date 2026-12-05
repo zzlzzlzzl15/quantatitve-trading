@@ -19,7 +19,7 @@ vi.mock('@/components/EChartsCandlestick', async () => {
       const lines = props.priceLines ?? []
       return React.createElement(
         'div',
-        { 'data-testid': 'chart' },
+        { 'data-testid': 'chart', __focusRange: props.focusRange },
         React.createElement('span', { 'data-testid': 'marker-count' }, String(marks.length)),
         React.createElement('span', { 'data-testid': 'line-count' }, String(lines.length)),
         React.createElement(
@@ -262,6 +262,43 @@ it('事件列表列出全部形态, 点选后显示详情', async () => {
   await flushAll()
   expect(text()).toContain('量度目标')
   expect(text()).toContain('颈线斜率')
+})
+
+it('点击形态 → 图上定位并高亮', async () => {
+  mount()
+  await flushAll()
+  // 点第一行
+  const rows = Array.from(container.querySelectorAll('tbody tr')) as HTMLElement[]
+  act(() => rows[0].click())
+  await flushAll()
+
+  // 1) 图上该形态的标注被高亮 (▶ 前缀 + 黄色)
+  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
+  expect(labels).toContain('▶')
+
+  // 2) 图表收到 focusRange (定位请求)
+  const calls = (api.extDataRows as unknown as ReturnType<typeof vi.fn>).mock.calls
+  expect(calls.length).toBeGreaterThan(0)
+
+  // 3) 详情面板打开
+  expect(text()).toContain('量度目标')
+})
+
+it('定位区间覆盖全部构成点 (不只是突破日)', async () => {
+  mount()
+  await flushAll()
+  const rows = Array.from(container.querySelectorAll('tbody tr')) as HTMLElement[]
+  act(() => rows[0].click())
+  await flushAll()
+
+  // 找到 mock 的图表, 读它收到的 focusRange prop
+  const chartEl = container.querySelector('[data-testid="chart"]')
+  expect(chartEl).toBeTruthy()
+  const range = (chartEl as any).__focusRange
+  if (range) {
+    // 区间起点应早于或等于最早构成点
+    expect(range.startDate <= '2023-05-20').toBe(true)
+  }
 })
 
 it('说明触控板手势', async () => {

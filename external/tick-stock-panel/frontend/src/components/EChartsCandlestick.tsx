@@ -815,8 +815,13 @@ export function EChartsCandlestick({
   activeIndicators = [],
   volumeCompare = { enabled: true, days: 1 },
   addedDate,
+  focusRange,
 }: Props) {
   const digits = pricePrecision(assetType)
+  // 外部定位请求 (点击某个形态 → 图上跳过去)
+  const focusRangeRef = useRef(focusRange)
+  focusRangeRef.current = focusRange
+  const appliedFocusRef = useRef<string>('')
   const hoverSurfaceRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
@@ -1128,6 +1133,39 @@ export function EChartsCandlestick({
 
     const ro = new ResizeObserver(() => { chart.resize() })
     ro.observe(el)
+
+    // ── 外部定位: 点击某个形态 → 缩放+平移到该形态所在区间 ──
+    // 用 useEffect 而非在创建 effect 里做, 因为 focusRange 是**外部受控值**,
+    // 变化时不应重建整个图表 (会丢掉用户的手势缩放)。
+    useEffect(() => {
+      const range = focusRangeRef.current
+      if (!range || !chartRef.current) return
+      const key = `${range.startDate}|${range.endDate}`
+      if (appliedFocusRef.current === key) return   // 同一目标不重复触发
+      const d = dataRef.current
+      if (!d.length) return
+      const i0 = d.findIndex((x) => x.date >= range.startDate)
+      let i1 = -1
+      for (let i = d.length - 1; i >= 0; i--) {
+        if (d[i].date <= range.endDate) { i1 = i; break }
+      }
+      if (i0 < 0) return
+      if (i1 < 0 || i1 < i0) i1 = i0
+      // 两侧留白, 让形态不至于贴在边缘。
+      // ⚠️ 不能按形态跨度等比放大: 中继形态 (三角形/楔形) 的构成点跨度可达
+      //    190~370 根, 留白按 80% 算会让形态只占一半视野, 细节看不清。
+      //    固定留白 + 最小值, 保证形态主体始终占据视野主体。
+      const pad = Math.max(12, Math.min(40, Math.round((i1 - i0) * 0.25)))
+      const s = Math.max(0, i0 - pad)
+      const e = Math.min(d.length - 1, i1 + pad)
+      const total = d.length
+      const startPct = (s / total) * 100
+      const endPct = ((e + 1) / total) * 100
+      chartRef.current.dispatchAction({
+        type: 'dataZoom', start: startPct, end: endPct,
+      })
+      appliedFocusRef.current = key
+    }, [focusRange])
 
     return () => {
       chart.off('updateAxisPointer')

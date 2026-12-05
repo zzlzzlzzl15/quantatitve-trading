@@ -64,12 +64,19 @@ def fetch_tencent_daily(code: str, days: int = 400) -> list[dict]:
     return out
 
 
-def update_index(code: str, label: str) -> int:
+def update_index(code: str, label: str, tcode: str | None = None) -> int:
+    """更新单个指数的日K CSV。
+
+    ⚠️ `tcode` 是腾讯接口用的**小写**代码 (sh000001), 必须传。
+    腾讯接口对大小写敏感: 传大写 SH000001 会返回空节点 → 静默"无数据"。
+    这个 bug 让指数日K 从 2026-11-05 起就再没更新过, 并进而
+    阻塞了 `/api/kline/daily` (日K完整性状态依赖指数定版)。
+    """
     path = IDX_DIR / f"{code}.csv"
     old = pl.read_csv(path) if path.exists() else None
-    new_rows = fetch_tencent_daily(code)
+    new_rows = fetch_tencent_daily(tcode or code)
     if not new_rows:
-        print(f"  {label}: 无数据")
+        print(f"  {label}: 无数据 (tcode={tcode or code!r})")
         return 0
     if old is not None:
         old_map = {r["date"]: r["close"] for r in old.iter_rows(named=True)}
@@ -175,7 +182,7 @@ def main() -> None:
     if not args.sector_only:
         print("更新三大指数:")
         for code, (tcode, label) in INDEXES.items():
-            update_index(code, label)
+            update_index(code, label, tcode)
     if not args.index_only:
         print("更新板块指数:")
         update_sectors()

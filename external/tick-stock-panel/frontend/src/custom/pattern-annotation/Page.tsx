@@ -1,23 +1,26 @@
 /**
- * 板块形态标注 —— K 线图上直接看出形态长什么样。
+ * 板块形态标注 —— 按「选板块 → 选形态 → 看细节」三层递进查看。
  *
  * 数据源 (两张 ext-data 表):
  *   - `ext_pattern_kline`        板块 K 线 (2021-12-06 起, 710 个板块)
  *   - `ext_sector_pattern_history` 形态事件 (含构成点 points / 颈线 / 突破价)
  *
+ * ## 核心设计: 图上**只画一个形态**
+ *
+ * 每个板块在 4 年里有 100+ 个形态事件 (中位 104, max 156), 同一突破日最多
+ * 6 个形态同时突破。把它们全画在一张 K 线上 → 几十条颈线叠成一团, 无法阅读。
+ * (实测截图见 docs/strategies/sector_pattern_breakout/PATTERN_ANNOTATION_PLAN.md)
+ *
+ * 所以流程是: 选板块 → 在事件列表里选一个形态 → 图上只画那**一个**。
+ *
  * ⚠️ 为什么不用 `/api/kline/daily`:
  *    该端点依赖数据管线的"日K完整性状态", 当某天快照未定版或指数数据源故障时,
- *    会阻塞**所有**标的的 K 线查询 (实测: 三大指数源挂 → 全部 5000+ 股票被连带
- *    阻塞)。形态标注是纯展示功能, 不该被运维状态卡住 —— 所以走 ext-data。
- *
- * 标注内容:
- *   - 颈线: 水平线 (底部/顶部形态) 或斜线段 (中继形态)
- *   - 构成点: 每个极值点标中文角色 (底1 / 中间反弹高点 / 头 / 颈线点1 …)
- *   - 突破点: 突破当日, 标突破价与量比
+ *    会阻塞**所有**标的的 K 线查询。形态标注是纯展示功能, 不该被运维状态阻塞
+ *    → 走 ext-data。
  */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, AlertTriangle, Layers } from 'lucide-react'
+import { RefreshCw, AlertTriangle, Layers, Search, ChevronRight } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { SectionTitle } from '@/components/dashboard/shared'
@@ -39,83 +42,157 @@ const ROLE_COLOR: Record<string, string> = {
   高点: '#2980b9', 低点: '#2980b9',
 }
 
+const BULL = '#e74c3c'
+const BEAR = '#27ae60'
+
 function num(v: unknown): number {
   const n = typeof v === 'number' ? v : Number(v)
   return Number.isFinite(n) ? n : 0
 }
 
-/** 解析 events 表的 points 列 (JSON 字符串)。 */
+/** 解析 events 表的「构成点」列 (JSON 字符串)。 */
 function parsePoints(raw: unknown): { date: string; price: number; role: string }[] {
   if (!raw) return []
   try {
     const arr = typeof raw === 'string' ? JSON.parse(raw) : raw
     if (!Array.isArray(arr)) return []
     return arr
-      .map((p) => ({
-        date: String(p.date ?? ''),
-        price: num(p.price),
-        role: String(p.role ?? ''),
-      }))
+      .map((p) => ({ date: String(p.date ?? ''), price: num(p.price), role: String(p.role ?? '') }))
       .filter((p) => p.date)
   } catch {
     return []
   }
 }
 
-export function PatternAnnotation() {
-  const [selected, setSelected] = useState<string>('')
-  const [visibleBars, setVisibleBars] = useState<number>(160)
+/** 事件列表: 按突破日分组 (同一日多个形态折叠成一行)。 */
+interface DayGroup {
+  date: string
+  rows: Row[]
+}
 
-  // 候选板块: 取事件最多的前 60 个 (按事件数排)
+function groupByBreakout(rows: Row[]): DayGroup[] {
+  const map = new Map<string, Row[]>()
+  for (const r of rows) {
+    const d = String(r['突破日'] ?? '')
+    if (!d) continue
+    if (!map.has(d)) map.set(d, [])
+    map.get(d)!.push(r)
+  }
+  return Array.from(map.entries())
+    .map(([date, rs]) => ({ date, rows: rs }))
+    .sort((a, b) => b.date.localeCompare(a.date))
+}
+
+export function PatternAnnotation() {
+  // ── ① 选板块 ──
+  const [keyword, setKeyword] = useState('')
+  const [sector, setSector] = useState('')
+  // ── ② 选形态 ──
+  const [patternFilter, setPatternFilter] = useState('')
+  const [scaleFilter, setScaleFilter] = useState('')
+  const [dirFilter, setDirFilter] = useState('')
+  const [yearFilter, setYearFilter] = useState('')
+  const [expanded, setExpanded] = useState<string>('')
+  // ── ③ 看细节 ──
+  const [picked, setPicked] = useState('')
+  const [windowBars, setWindowBars] = useState(160)
+
+  // 候选板块: 从事件表聚合 (按事件数排序)
   const candidatesQ = useQuery({
     queryKey: ['pattern-annotation', 'candidates'],
     queryFn: () =>
-      api.extDataRows(HISTORY_ID, {
-        limit: 20000,
-        filter: '形态:双底',
-      }) as Promise<{ rows?: Row[]; total?: number }>,
+      api.extDataRows(HISTORY_ID, { limit: 20000 }) as Promise<{ rows?: Row[]; total?: number }>,
   })
 
   const candidates = useMemo(() => {
     const rows = candidatesQ.data?.rows ?? []
-    const cnt = new Map<string, { n: number; name: string }>()
+    const cnt = new Map<string, { n: number; name: string; tag: string }>()
     for (const r of rows) {
       const s = String(r['板块代码'] ?? '')
       if (!s) continue
-      const cur = cnt.get(s) ?? { n: 0, name: String(r['板块名称'] ?? s) }
+      const cur = cnt.get(s) ?? { n: 0, name: String(r['板块名称'] ?? s), tag: String(r['分类'] ?? '') }
       cur.n += 1
       cnt.set(s, cur)
     }
-    return Array.from(cnt.entries())
-      .map(([symbol, v]) => ({ symbol, name: v.name, n: v.n }))
-      .sort((a, b) => b.n - a.n)
-      .slice(0, 60)
-  }, [candidatesQ.data])
+    let list = Array.from(cnt.entries()).map(([symbol, v]) => ({ symbol, ...v }))
+    const kw = keyword.trim()
+    if (kw) {
+      list = list.filter(
+        (c) => c.symbol.includes(kw) || c.name.includes(kw),
+      )
+    }
+    return list.sort((a, b) => b.n - a.n).slice(0, 80)
+  }, [candidatesQ.data, keyword])
 
-  const active = selected || candidates[0]?.symbol || ''
+  const activeSector = sector || candidates[0]?.symbol || ''
 
   // 该板块的 K 线
   const klineQ = useQuery({
-    queryKey: ['pattern-annotation', 'kline', active],
+    queryKey: ['pattern-annotation', 'kline', activeSector],
     queryFn: () =>
       api.extDataRows(KLINE_ID, {
         limit: 20000,
-        filter: `symbol:${active}`,
+        filter: `symbol:${activeSector}`,
       }) as Promise<{ rows?: Row[]; total?: number }>,
-    enabled: !!active,
+    enabled: !!activeSector,
   })
 
   // 该板块的形态事件
   const eventsQ = useQuery({
-    queryKey: ['pattern-annotation', 'events', active],
+    queryKey: ['pattern-annotation', 'events', activeSector],
     queryFn: () =>
       api.extDataRows(HISTORY_ID, {
         limit: 2000,
-        filter: `板块代码:${active}`,
+        filter: `板块代码:${activeSector}`,
       }) as Promise<{ rows?: Row[]; total?: number }>,
-    enabled: !!active,
+    enabled: !!activeSector,
   })
 
+  const allEvents = useMemo(() => eventsQ.data?.rows ?? [], [eventsQ.data])
+
+  // 筛选后的分组
+  const groups = useMemo(() => {
+    const filtered = allEvents.filter((r) => {
+      if (patternFilter && String(r['形态'] ?? '') !== patternFilter) return false
+      if (scaleFilter && String(r['级别'] ?? '') !== scaleFilter) return false
+      if (dirFilter && !String(r['方向'] ?? '').startsWith(dirFilter)) return false
+      if (yearFilter && !String(r['突破日'] ?? '').startsWith(yearFilter)) return false
+      return true
+    })
+    return groupByBreakout(filtered)
+  }, [allEvents, patternFilter, scaleFilter, dirFilter, yearFilter])
+
+  // 筛选项 (从实际数据取)
+  const filterOptions = useMemo(() => {
+    const pats = new Set<string>()
+    const scales = new Set<string>()
+    const dirs = new Set<string>()
+    const years = new Set<string>()
+    for (const r of allEvents) {
+      pats.add(String(r['形态'] ?? ''))
+      scales.add(String(r['级别'] ?? ''))
+      dirs.add(String(r['方向'] ?? ''))
+      years.add(String(r['突破日'] ?? '').slice(0, 4))
+    }
+    return {
+      pats: Array.from(pats).filter(Boolean).sort(),
+      scales: Array.from(scales).filter(Boolean).sort(),
+      dirs: Array.from(dirs).filter(Boolean).sort(),
+      years: Array.from(years).filter(Boolean).sort().reverse(),
+    }
+  }, [allEvents])
+
+  // 选中的事件 (默认: 最新一个)
+  const pickedRow = useMemo(() => {
+    if (!groups.length) return null
+    if (picked) {
+      const hit = allEvents.find((r) => eventKey(r) === picked)
+      if (hit) return hit
+    }
+    return groups[0].rows[0]
+  }, [groups, picked, allEvents])
+
+  // ── K 线 + 单一形态的标注 ──
   const ohlc = useMemo<OHLC[]>(() => {
     const rows = klineQ.data?.rows ?? []
     return rows
@@ -131,90 +208,88 @@ export function PatternAnnotation() {
       .sort((a, b) => a.date.localeCompare(b.date))
   }, [klineQ.data])
 
-  const dateSet = useMemo(() => new Set(ohlc.map((d) => d.date)), [ohlc])
-
-  // ── 标注: 构成点 + 突破点 (marker) 与颈线 (priceLine) ──
-  const { markers, priceLines } = useMemo(() => {
+  /** 单个形态的标注: 1 条颈线 + N 个构成点 + 1 个突破点。 */
+  const { markers, priceLines, visibleOHLC } = useMemo(() => {
     const mk: ChartMarker[] = []
     const pl: ChartPriceLine[] = []
-    const rows = eventsQ.data?.rows ?? []
-    // 只标注落在已加载 K 线区间内的事件
-    const visible = rows.filter((r) => dateSet.has(String(r['突破日'] ?? '')))
-    // 同一突破日可能有多条 (不同形态), 颈线用第一条代表
-    const seenBreakout = new Set<string>()
-    for (const r of visible) {
-      const bdate = String(r['突破日'] ?? '')
-      const isBottom = String(r['方向'] ?? '').startsWith('底部')
-      const color = isBottom ? '#e74c3c' : '#27ae60'
-      // 突破点
-      if (!seenBreakout.has(bdate)) {
-        seenBreakout.add(bdate)
-        mk.push({
-          date: bdate,
-          kind: isBottom ? 'buy' : 'sell',
-          label: `突破 ${num(r['突破价']).toFixed(1)}`,
+    if (!pickedRow) return { markers: mk, priceLines: pl, visibleOHLC: ohlc }
+
+    const isBottom = String(pickedRow['方向'] ?? '').startsWith('底部')
+    const color = isBottom ? BULL : BEAR
+    const bdate = String(pickedRow['突破日'] ?? '')
+    const fdate = String(pickedRow['形成日'] ?? '')
+
+    // ── 构成点 (只画这一个形态的) ──
+    for (const p of parsePoints(pickedRow['构成点'])) {
+      mk.push({
+        date: p.date,
+        kind: 'neutral',
+        label: p.role,
+        color: ROLE_COLOR[p.role] ?? '#7f8c8d',
+      })
+    }
+
+    // ── 突破点 ──
+    if (bdate) {
+      mk.push({
+        date: bdate,
+        kind: isBottom ? 'buy' : 'sell',
+        label: `${isBottom ? '突破买点' : '跌破卖点'} ${num(pickedRow['突破价']).toFixed(1)}`,
+        color,
+        above: isBottom,
+      })
+    }
+
+    // ── 颈线 (只画这一条) ──
+    const neck = num(pickedRow['颈线'])
+    const slope = num(pickedRow['颈线斜率'])
+    if (neck > 0) {
+      if (Math.abs(slope) > 1e-6) {
+        // 斜颈线 (中继形态): 从形态末端到突破日画一段
+        const idx = ohlc.findIndex((d) => d.date === bdate)
+        const startIdx = Math.max(0, idx - 40)
+        pl.push({
+          value: neck,
+          label: `颈线 ${pickedRow['形态'] ?? ''}`,
           color,
-          above: isBottom,
+          start: ohlc[startIdx]?.date,
+          end: bdate,
         })
-      }
-      // 构成点
-      for (const p of parsePoints(r['构成点'])) {
-        if (!dateSet.has(p.date)) continue
-        mk.push({
-          date: p.date,
-          kind: 'neutral',
-          label: p.role,
-          color: ROLE_COLOR[p.role] ?? '#7f8c8d',
-        })
-      }
-      // 颈线: 水平形态画横线; 斜颈线画线段
-      // ⚠️ ext-data 表用**中文列名** (颈线/颈线斜率), 不是英文 key。
-      const slope = num(r['颈线斜率'])
-      const neck = num(r['颈线'])
-      if (neck > 0) {
-        if (Math.abs(slope) > 1e-6) {
-          // 斜颈线: 从形态末端到突破日画一段
-          const endDate = String(r['突破日'] ?? '')
-          const idx = ohlc.findIndex((d) => d.date === endDate)
-          const startIdx = Math.max(0, idx - 30)
-          pl.push({
-            value: neck,
-            label: `颈线 ${r['形态'] ?? ''}`,
-            color,
-            start: ohlc[startIdx]?.date,
-            end: endDate,
-          })
-        } else {
-          pl.push({ value: neck, label: `颈线 ${r['形态'] ?? ''}`, color })
-        }
+      } else {
+        pl.push({ value: neck, label: `颈线 ${pickedRow['形态'] ?? ''}`, color })
       }
     }
-    return { markers: mk, priceLines: pl }
-  }, [eventsQ.data, dateSet, ohlc])
 
-  const activeEvent = useMemo(() => {
-    const rows = eventsQ.data?.rows ?? []
-    if (!rows.length) return null
-    // 选最近的、有构成点的事件
-    const withPts = rows.filter((r) => parsePoints(r['points']).length > 0)
-    const pool = withPts.length ? withPts : rows
-    return pool.reduce((a, b) =>
-      String(b['突破日'] ?? '') > String(a['突破日'] ?? '') ? b : a,
-    )
-  }, [eventsQ.data])
+    // ── 量度目标 (颈线 + 形态高度) ──
+    const target = num(pickedRow['量度目标'])
+    if (target > 0) {
+      pl.push({ value: target, label: '量度目标', color: '#7f8c8d' })
+    }
 
-  const selectedEventIdx = useMemo(() => {
-    const rows = eventsQ.data?.rows ?? []
-    return Math.max(0, rows.indexOf(activeEvent as Row))
-  }, [eventsQ.data, activeEvent])
+    // ── 时间窗: 以形态区间为中心 ──
+    let vis = ohlc
+    if (fdate && bdate) {
+      const i0 = ohlc.findIndex((d) => d.date >= fdate)
+      const i1 = ohlc.findIndex((d) => d.date >= bdate)
+      if (i0 >= 0 && i1 >= 0) {
+        const pad = Math.floor(windowBars / 2)
+        const s = Math.max(0, i0 - pad)
+        const e = Math.min(ohlc.length, i1 + pad + 1)
+        vis = ohlc.slice(s, e)
+      }
+    }
+    return { markers: mk, priceLines: pl, visibleOHLC: vis }
+  }, [pickedRow, ohlc, windowBars])
+
+  const detail = pickedRow
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-3">
         <SectionTitle
           icon={Layers}
           title="板块形态标注"
-          hint="K 线上直接看出形态的构成点、颈线与突破点"
+          hint="选板块 → 选形态 → 看买点/卖点"
         />
         <button
           type="button"
@@ -235,11 +310,24 @@ export function PatternAnnotation() {
         </button>
       </div>
 
-      {/* 板块选择 */}
+      {/* ── ① 选板块 ── */}
       <div className="flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+          <input
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="搜索板块名称/代码"
+            className="h-8 w-48 rounded-btn bg-elevated pl-7 pr-2 text-xs text-foreground placeholder:text-muted"
+          />
+        </div>
         <select
-          value={active}
-          onChange={(e) => setSelected(e.target.value)}
+          value={activeSector}
+          onChange={(e) => {
+            setSector(e.target.value)
+            setPicked('')
+            setExpanded('')
+          }}
           className="h-8 rounded-btn bg-elevated px-2 text-xs text-secondary"
         >
           {candidates.map((c) => (
@@ -248,142 +336,278 @@ export function PatternAnnotation() {
             </option>
           ))}
         </select>
-        <label className="inline-flex h-8 items-center gap-1.5 rounded-btn bg-elevated px-2.5 text-xs text-secondary">
-          <span>可见K线</span>
-          <input
-            type="range"
-            min={60}
-            max={400}
-            step={20}
-            value={visibleBars}
-            onChange={(e) => setVisibleBars(Number(e.target.value))}
-            className="w-24 accent-accent"
-          />
-          <span className="tabular-nums">{visibleBars}</span>
-        </label>
         <span className="text-xs text-muted">
-          K线 {ohlc.length} 根 · 形态事件 {eventsQ.data?.total ?? 0} 个 · 标注 {markers.length} 点
+          共 {candidatesQ.data?.total ?? 0} 个事件 · {candidates.length} 个板块可选
         </span>
       </div>
 
-      {/* K 线图 */}
-      <div className="rounded-md border border-border bg-elevated/30 p-2">
-        {ohlc.length ? (
-          <EChartsCandlestick
-            data={ohlc}
-            assetType="index"
-            markers={markers}
-            priceLines={priceLines}
-            height={520}
-            showMA={false}
-            showInfoBar={false}
-            visibleBars={visibleBars}
-            symbol={active}
-          />
-        ) : (
-          <div className="py-16 text-center text-sm text-muted">
-            {klineQ.isLoading ? '加载 K 线…' : '该板块暂无 K 线数据'}
+      <div className="grid gap-3 lg:grid-cols-[300px_1fr]">
+        {/* ── ② 选形态 (事件列表) ── */}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            <select
+              value={patternFilter}
+              onChange={(e) => setPatternFilter(e.target.value)}
+              className="h-7 rounded-btn bg-elevated px-1.5 text-xs text-secondary"
+            >
+              <option value="">全部形态</option>
+              {filterOptions.pats.map((p) => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+            <select
+              value={dirFilter}
+              onChange={(e) => setDirFilter(e.target.value)}
+              className="h-7 rounded-btn bg-elevated px-1.5 text-xs text-secondary"
+            >
+              <option value="">全部方向</option>
+              {filterOptions.dirs.map((d) => (
+                <option key={d} value={d}>
+                  {d.startsWith('底部') ? '底部(买点)' : '顶部(卖点)'}
+                </option>
+              ))}
+            </select>
+            <select
+              value={scaleFilter}
+              onChange={(e) => setScaleFilter(e.target.value)}
+              className="h-7 rounded-btn bg-elevated px-1.5 text-xs text-secondary"
+            >
+              <option value="">全部级别</option>
+              {filterOptions.scales.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <select
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+              className="h-7 rounded-btn bg-elevated px-1.5 text-xs text-secondary"
+            >
+              <option value="">全部年份</option>
+              {filterOptions.years.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
           </div>
-        )}
-      </div>
 
-      {/* 图例 */}
-      <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-        <span className="font-medium text-secondary">图例:</span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-0.5 w-5 bg-[#e74c3c]" />底部形态颈线
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-0.5 w-5 bg-[#27ae60]" />顶部形态颈线
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#f39c12]" />反弹高点
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#c0392b]" />头部
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#8e44ad]" />肩部
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#2980b9]" />中继形态高低点
-        </span>
-      </div>
-
-      {/* 事件列表 */}
-      <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full text-sm">
-          <thead className="bg-elevated/60 text-xs text-muted">
-            <tr>
-              <th className="px-3 py-2 text-left font-medium">形态</th>
-              <th className="px-3 py-2 text-left font-medium">级别</th>
-              <th className="px-3 py-2 text-left font-medium">突破日</th>
-              <th className="px-3 py-2 text-right font-medium">颈线</th>
-              <th className="px-3 py-2 text-right font-medium">突破价</th>
-              <th className="px-3 py-2 text-right font-medium">量比</th>
-              <th className="px-3 py-2 text-right font-medium">形态分数</th>
-              <th className="px-3 py-2 text-left font-medium">构成点</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(eventsQ.data?.rows ?? []).slice(0, 100).map((r, i) => {
-              const pts = parsePoints(r['points'])
-              const isBottom = String(r['方向'] ?? '').startsWith('底部')
+          <div className="max-h-[640px] overflow-y-auto rounded-md border border-border">
+            {groups.map((g) => {
+              const isOpen = expanded === g.date
+              const first = g.rows[0]
+              const isBottom = String(first['方向'] ?? '').startsWith('底部')
               return (
-                <tr
-                  key={`${r['板块代码']}-${r['突破日']}-${r['形态']}-${i}`}
-                  className={cn(
-                    'border-t border-border/50',
-                    i === selectedEventIdx && 'bg-elevated/60',
-                  )}
-                >
-                  <td className="px-3 py-1.5">
-                    <span className={cn(isBottom ? 'text-bull' : 'text-bear')}>
-                      {String(r['形态'])}
+                <div key={g.date} className="border-b border-border/60 last:border-0">
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(isOpen ? '' : g.date)}
+                    className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left hover:bg-elevated/60"
+                  >
+                    <ChevronRight
+                      className={cn('h-3 w-3 shrink-0 text-muted transition-transform', isOpen && 'rotate-90')}
+                    />
+                    <span className="tabular-nums text-xs text-muted">{g.date}</span>
+                    <span
+                      className={cn(
+                        'rounded px-1 py-0.5 text-[10px]',
+                        isBottom ? 'bg-bull/15 text-bull' : 'bg-bear/15 text-bear',
+                      )}
+                    >
+                      {g.rows.length} 个形态
                     </span>
-                  </td>
-                  <td className="px-3 py-1.5 text-muted">{String(r['级别'])}</td>
-                  <td className="px-3 py-1.5 text-muted">{String(r['突破日'])}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">
-                    {num(r['颈线']).toFixed(2)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">
-                    {num(r['突破价']).toFixed(2)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">
-                    {num(r['量比']).toFixed(2)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-muted">
-                    {num(r['形态分数']).toFixed(3)}
-                  </td>
-                  <td className="px-3 py-1.5 text-xs text-muted">
-                    {pts.length ? pts.map((p) => p.role).join(' → ') : '—'}
-                  </td>
-                </tr>
+                    <span className="ml-auto truncate text-xs text-muted">
+                      {g.rows.map((r) => String(r['形态'])).join('·')}
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="pb-1">
+                      {g.rows.map((r) => {
+                        const key = eventKey(r)
+                        const isSel = key === (picked ? picked : detail ? eventKey(detail) : '')
+                        const rIsBottom = String(r['方向'] ?? '').startsWith('底部')
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setPicked(key)}
+                            className={cn(
+                              'flex w-full items-center gap-2 px-4 py-1.5 text-left text-xs',
+                              isSel ? 'bg-elevated text-foreground' : 'text-secondary hover:bg-elevated/40',
+                            )}
+                          >
+                            <span className={cn('w-16 shrink-0', rIsBottom ? 'text-bull' : 'text-bear')}>
+                              {String(r['形态'])}
+                            </span>
+                            <span className="w-11 shrink-0 text-muted">{String(r['级别'])}</span>
+                            <span className="tabular-nums text-muted">
+                              颈线 {num(r['颈线']).toFixed(1)}
+                            </span>
+                            <span className="tabular-nums text-muted">
+                              分 {num(r['形态分数']).toFixed(2)}
+                            </span>
+                            <span className="ml-auto tabular-nums">
+                              <span
+                                className={cn(
+                                  num(r['前瞻10日收益%']) >= 0 ? 'text-bull' : 'text-bear',
+                                )}
+                              >
+                                {num(r['前瞻10日收益%']) >= 0 ? '+' : ''}
+                                {num(r['前瞻10日收益%']).toFixed(1)}%
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               )
             })}
-            {(eventsQ.data?.rows ?? []).length === 0 && (
-              <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-muted">
-                  {eventsQ.isLoading ? '加载中…' : '该板块暂无形态事件'}
-                </td>
-              </tr>
+            {groups.length === 0 && (
+              <div className="px-3 py-8 text-center text-xs text-muted">
+                {eventsQ.isLoading ? '加载中…' : '该板块暂无形态事件'}
+              </div>
             )}
-          </tbody>
-        </table>
+          </div>
+        </div>
+
+        {/* ── ③ 单形态详情 ── */}
+        <div className="flex flex-col gap-2">
+          {detail ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated/40 px-3 py-2">
+                <span className="text-sm font-medium">
+                  {String(detail['板块名称'] ?? '')}
+                </span>
+                <span className="text-xs text-muted">{String(detail['板块代码'] ?? '')}</span>
+                <span
+                  className={cn(
+                    'rounded px-1.5 py-0.5 text-xs',
+                    String(detail['方向'] ?? '').startsWith('底部')
+                      ? 'bg-bull/15 text-bull'
+                      : 'bg-bear/15 text-bear',
+                  )}
+                >
+                  {String(detail['形态'])} · {String(detail['级别'])}
+                </span>
+                <span className="text-xs text-muted">
+                  {String(detail['方向'] ?? '').startsWith('底部') ? '买点' : '卖点（回避/做空）'}
+                </span>
+                <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted">
+                  <span>时间窗</span>
+                  <input
+                    type="range"
+                    min={60}
+                    max={400}
+                    step={20}
+                    value={windowBars}
+                    onChange={(e) => setWindowBars(Number(e.target.value))}
+                    className="w-24 accent-accent"
+                  />
+                  <span className="tabular-nums">{windowBars}</span>
+                </label>
+              </div>
+
+              <div className="rounded-md border border-border bg-elevated/30 p-1.5">
+                {visibleOHLC.length ? (
+                  <EChartsCandlestick
+                    data={visibleOHLC}
+                    assetType="index"
+                    markers={markers}
+                    priceLines={priceLines}
+                    height={460}
+                    showMA={false}
+                    showInfoBar={false}
+                    visibleBars={visibleOHLC.length}
+                    symbol={activeSector}
+                  />
+                ) : (
+                  <div className="py-16 text-center text-sm text-muted">
+                    {klineQ.isLoading ? '加载 K 线…' : '该板块暂无 K 线数据'}
+                  </div>
+                )}
+              </div>
+
+              {/* 详情字段 */}
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-md border border-border px-3 py-2 text-xs sm:grid-cols-3">
+                <Field label="形成日" value={String(detail['形成日'] ?? '—')} />
+                <Field label="突破日" value={String(detail['突破日'] ?? '—')} />
+                <Field label="颈线" value={num(detail['颈线']).toFixed(2)} />
+                <Field label="突破价" value={num(detail['突破价']).toFixed(2)} />
+                <Field label="形态高度占比" value={`${(num(detail['形态高度占比']) * 100).toFixed(2)}%`} />
+                <Field label="量度目标" value={num(detail['量度目标']).toFixed(2)} />
+                <Field label="量比" value={num(detail['量比']).toFixed(2)} />
+                <Field label="放量确认" value={detail['放量确认'] === true ? '是' : '否'} />
+                <Field label="形态分数" value={num(detail['形态分数']).toFixed(3)} />
+                <Field label="构成点" value={parsePoints(detail['构成点']).map((p) => p.role).join(' → ') || '—'} />
+                <Field label="前瞻5日" value={`${num(detail['前瞻5日收益%']).toFixed(2)}%`} />
+                <Field label="前瞻10日" value={`${num(detail['前瞻10日收益%']).toFixed(2)}%`} />
+                <Field label="前瞻20日" value={`${num(detail['前瞻20日收益%']).toFixed(2)}%`} />
+                <Field label="前瞻40日" value={`${num(detail['前瞻40日收益%']).toFixed(2)}%`} />
+              </div>
+
+              {/* 该形态类别的历史表现 (一行摘要) */}
+              <div className="rounded-md border border-border bg-elevated/30 px-3 py-2 text-xs text-muted">
+                <span className="font-medium text-secondary">该形态类别的历史表现: </span>
+                <HistSummary pattern={String(detail['形态'] ?? '')} scale={String(detail['级别'] ?? '')} />
+              </div>
+            </>
+          ) : (
+            <div className="rounded-md border border-border px-3 py-16 text-center text-sm text-muted">
+              请在左侧选择一个形态
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex items-start gap-2 rounded-md border border-border bg-elevated/40 px-3 py-2 text-xs text-muted">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
         <span>
-          K 线来自 <span className="text-foreground">ext_pattern_kline</span> (板块指数,
-          2021-12-06 起), 不走 <span className="text-foreground">/api/kline/daily</span> ——
-          后者依赖数据管线的完整性状态, 指数源故障时会连带阻塞全部标的。
-          构成点由检测器输出, 在<span className="text-foreground">突破日之前</span>即可确定
-          (形态形成日可知), 不含未来信息。
+          图上**只画一个形态** —— 每个板块 4 年里有 100+ 个形态事件, 全画出来会叠成一团
+          (见 docs/strategies/sector_pattern_breakout/PATTERN_ANNOTATION_PLAN.md)。
+          K 线来自 <span className="text-foreground">ext_pattern_kline</span>, 不走
+          <span className="text-foreground">/api/kline/daily</span> —— 后者依赖数据管线的
+          完整性状态, 指数源故障时会连带阻塞全部标的。
+          构成点在<span className="text-foreground">突破日之前</span>即可确定, 不含未来信息;
+          前瞻收益是未来数据, 仅供复盘。
         </span>
       </div>
     </div>
+  )
+}
+
+function eventKey(r: Row): string {
+  return `${r['板块代码']}|${r['突破日']}|${r['形态']}|${r['级别']}`
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-2 border-b border-border/40 py-0.5 last:border-0">
+      <span className="text-muted">{label}</span>
+      <span className="tabular-nums text-secondary">{value}</span>
+    </div>
+  )
+}
+
+/** 该 (形态, 级别) 的历史表现摘要 (从统计表读)。 */
+function HistSummary({ pattern, scale }: { pattern: string; scale: string }) {
+  const q = useQuery({
+    queryKey: ['pattern-annotation', 'stats'],
+    queryFn: () =>
+      api.extDataRows('ext_sector_pattern_stats', { limit: 100 }) as Promise<{ rows?: Row[] }>,
+  })
+  const hit = useMemo(() => {
+    const rows = q.data?.rows ?? []
+    return rows.find((r) => String(r['形态'] ?? '') === pattern && String(r['级别'] ?? '') === scale)
+  }, [q.data, pattern, scale])
+  if (!hit) return <span>—</span>
+  return (
+    <span className="tabular-nums">
+      {num(hit['事件数'])} 个事件 · 10日胜率 {num(hit['10日胜率%']).toFixed(1)}% · 平均{' '}
+      <span className={num(hit['10日平均收益%']) >= 0 ? 'text-bull' : 'text-bear'}>
+        {num(hit['10日平均收益%']) >= 0 ? '+' : ''}
+        {num(hit['10日平均收益%']).toFixed(3)}%
+      </span>{' '}
+      · t={num(hit['10日t值']).toFixed(2)} · 逐年 {String(hit['10日逐年为正'] ?? '—')} 为正
+    </span>
   )
 }
 

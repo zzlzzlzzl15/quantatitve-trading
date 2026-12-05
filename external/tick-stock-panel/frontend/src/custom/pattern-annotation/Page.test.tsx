@@ -176,16 +176,16 @@ it('渲染板块选择器与全量 K 线', async () => {
   expect(text()).toContain('400 根')
 })
 
-it('标注该板块所有形态的构成点 (不是只画一个)', async () => {
+it('全景: 标注所有形态的构成点, 但**无标签**', async () => {
   mount()
   await flushAll()
-  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
-  // 3 个形态 × 3 个构成点 = 9 个标注点
   const count = Number(container.querySelector('[data-testid="marker-count"]')?.textContent ?? '0')
+  // 3 个形态 × 3 个构成点 = 9 个标注点
   expect(count).toBe(9)
-  expect(labels).toContain('双底·底1')
-  expect(labels).toContain('双顶·顶1')
-  expect(labels).toContain('三尊底·底1')
+  // 全景下不显示任何标签 (否则 100+ 个名字会叠成一团)
+  const labels = (container.querySelector('[data-testid="marker-labels"]')?.textContent ?? '')
+    .split(',').filter(Boolean)
+  expect(labels.length).toBe(0)
 })
 
 it('画出所有形态的颈线', async () => {
@@ -245,9 +245,9 @@ it('形态筛选器生效', async () => {
     patSel!.dispatchEvent(new Event('change', { bubbles: true }))
   })
   await flushAll()
-  const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
-  expect(labels).toContain('双底')
-  expect(labels).not.toContain('双顶')
+  // 筛选后只剩双底 → 3 个构成点; 未选中所以仍无标签
+  const count = Number(container.querySelector('[data-testid="marker-count"]')?.textContent ?? '0')
+  expect(count).toBe(3)
 })
 
 it('事件列表列出全部形态, 点选后显示详情', async () => {
@@ -264,7 +264,7 @@ it('事件列表列出全部形态, 点选后显示详情', async () => {
   expect(text()).toContain('颈线斜率')
 })
 
-it('点击形态 → 图上定位并高亮', async () => {
+it('点击形态 → 图上定位, **只显示这一个形态的标签**', async () => {
   mount()
   await flushAll()
   // 点第一行
@@ -272,9 +272,13 @@ it('点击形态 → 图上定位并高亮', async () => {
   act(() => rows[0].click())
   await flushAll()
 
-  // 1) 图上该形态的标注被高亮 (▶ 前缀 + 黄色)
+  // 1) 只有选中形态的构成点带标签 (角色 + 价格)
   const labels = container.querySelector('[data-testid="marker-labels"]')?.textContent ?? ''
   expect(labels).toContain('▶')
+  expect(labels).toContain('底1')
+  // 其他形态仍无标签 → 只有 3 个标签 (选中形态的 3 个构成点)
+  const labelList = labels.split(',').filter(Boolean)
+  expect(labelList.length).toBe(3)
 
   // 2) 图表收到 focusRange (定位请求)
   const calls = (api.extDataRows as unknown as ReturnType<typeof vi.fn>).mock.calls

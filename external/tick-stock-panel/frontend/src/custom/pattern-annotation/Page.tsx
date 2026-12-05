@@ -63,6 +63,13 @@ const PATTERN_CN: Record<string, string> = {
 const BULL = '#e74c3c'
 const BEAR = '#27ae60'
 
+// ── 聚焦窗口参数 ──
+// 基准窗口 80 根 (约 4 个月): 能看清构成点的相对位置, 又不至于太挤。
+// 但**形态必须完整落在窗口内** —— 中继形态 (三角形/楔形) 构成点跨度可达
+// 190 根, 固定 80 根装不下。所以窗口 = max(基准, 形态跨度 + 两侧留白)。
+const BASE_WINDOW = 80
+const WINDOW_PAD = 12
+
 /** 构成点角色 → 颜色 (细节区分: 头/肩 vs 普通高低点) */
 const ROLE_COLOR: Record<string, string> = {
   底1: '#e74c3c', 底2: '#e74c3c', 底3: '#e74c3c', V型底: '#e74c3c',
@@ -102,7 +109,9 @@ export function PatternAnnotation() {
   const [patternFilter, setPatternFilter] = useState('')
   const [yearFilter, setYearFilter] = useState('')
   const [dirFilter, setDirFilter] = useState('')
-  const [visibleBars, setVisibleBars] = useState(400)
+  // 初始视图 = **全景** (全部 K 线)。不再截断到固定根数 ——
+  // 用户要先看这个板块历史上所有形态怎么分布。
+  const [visibleBars, setVisibleBars] = useState<number | 'all'>('all')
   // ── 详情 + 图上定位 ──
   const [picked, setPicked] = useState('')
   // 传给图表的定位请求 (点形态 → 图跳过去)
@@ -220,20 +229,21 @@ export function PatternAnnotation() {
         const pattern = String(r['形态'] ?? '')
         const famColor = FAMILY_COLOR[pattern] ?? '#7f8c8d'
         const label = PATTERN_CN[pattern] ?? pattern
-        // 选中的形态高亮 (加粗标签 + 更亮的点), 其余保持低干扰
+        // 标签**只跟"选中"走**, 不跟缩放级别走:
+        //   - 选中的形态: 构成点带「角色 + 价格」, 颈线带「形态名 + 价格」
+        //   - 其他形态: 只画点/线, **无标签** (否则 100+ 个名字会叠成一团)
         const isPicked = pickedKey !== '' && eventKey(r) === pickedKey
 
-        // 构成点 (画在 K 线上方, 不与买卖点箭头抢位置)
-        // 标签用「形态名·角色」, 这样即使 dense 模式也认得出是哪个形态的点。
         for (const p of parsePoints(r['构成点'])) {
           if (!dateSet.has(p.date)) continue
           mk.push({
             date: p.date,
             kind: 'neutral',
-            label: isPicked ? `▶ ${label}·${p.role}` : `${label}·${p.role}`,
+            // 未选中 → label 为空 → 图表不画标签
+            label: isPicked ? `▶ ${p.role} ${p.price.toFixed(1)}` : '',
             color: isPicked ? '#f1c40f' : (ROLE_COLOR[p.role] ?? famColor),
             above: true,
-            keepLabel: true,
+            keepLabel: isPicked,
           })
         }
 
@@ -243,7 +253,8 @@ export function PatternAnnotation() {
         if (neck > 0) {
           const bdate = String(r['突破日'] ?? '')
           const lineColor = isPicked ? '#f1c40f' : famColor
-          const lineLabel = isPicked ? `▶ ${label}` : label
+          // 未选中 → 颈线无标签 (只剩一条细线)
+          const lineLabel = isPicked ? `▶ ${label} 颈线 ${neck.toFixed(1)}` : ''
           if (Math.abs(slope) > 1e-6) {
             const idx = ohlc.findIndex((d) => d.date === bdate)
             const startIdx = Math.max(0, idx - 60)
@@ -299,8 +310,28 @@ export function PatternAnnotation() {
     if (!all.length) return
     const lo = all.reduce((a, b) => (a < b ? a : b))
     const hi = all.reduce((a, b) => (a > b ? a : b))
-    setFocusRange({ startDate: lo, endDate: hi })
-  }, [])
+
+    // 形态必须完整在窗口内: 窗口 = max(基准, 形态跨度 + 两侧留白)
+    const d = ohlc
+    if (!d.length) return
+    const i0 = d.findIndex((x) => x.date >= lo)
+    let i1 = -1
+    for (let i = d.length - 1; i >= 0; i--) {
+      if (d[i].date <= hi) { i1 = i; break }
+    }
+    if (i0 < 0) return
+    if (i1 < 0 || i1 < i0) i1 = i0
+    const span = i1 - i0 + 1
+    const need = Math.max(BASE_WINDOW, span + 2 * WINDOW_PAD)
+    // 以形态中心对齐, 再夹到数据边界内
+    const center = (i0 + i1) / 2
+    let st = Math.round(center - need / 2)
+    let en = st + need - 1
+    if (st < 0) { en -= st; st = 0 }
+    if (en > d.length - 1) { st -= en - (d.length - 1); en = d.length - 1 }
+    st = Math.max(0, st)
+    setFocusRange({ startDate: d[st].date, endDate: d[en].date })
+  }, [ohlc])
 
   // 选中变化时自动定位 (放在 pickedRow 之后)
   useEffect(() => {
@@ -417,19 +448,21 @@ export function PatternAnnotation() {
           ))}
         </select>
 
-        <label className="inline-flex h-8 items-center gap-1.5 rounded-btn bg-elevated px-2.5 text-xs text-secondary">
-          <span>初始缩放</span>
-          <input
-            type="range"
-            min={60}
-            max={1200}
-            step={40}
-            value={visibleBars}
-            onChange={(e) => setVisibleBars(Number(e.target.value))}
-            className="w-24 accent-accent"
-          />
-          <span className="tabular-nums">{visibleBars}</span>
-        </label>
+        <button
+          type="button"
+          onClick={() => {
+            setPicked('')
+            setFocusRange(null)
+            setVisibleBars('all')
+          }}
+          className={cn(
+            'h-8 rounded-btn px-2.5 text-xs',
+            picked ? 'bg-elevated text-secondary hover:text-foreground' : 'bg-elevated/40 text-muted',
+          )}
+          title="回到全景: 显示该板块全部 K 线"
+        >
+          返回全景
+        </button>
 
         <span className="text-xs text-muted">
           {filtered.length} 个形态 · 底部 {stats.bottom} / 顶部 {stats.sell} · K线 {ohlc.length} 根

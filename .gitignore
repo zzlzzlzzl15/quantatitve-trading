@@ -77,3 +77,10 @@ external/tick-stock-panel/data/ext_data/ext_strategy_nav/
 external/tick-stock-panel/data/ext_data/ext_strategy_metrics/
 external/tick-stock-panel/data/sector_pattern_signal/
 external/tick-stock-panel/data/sector_constituents/
+reports/pattern_events/sc_*.parquet
+
+# ===== TA-Lib 形态策略回测 (2026-12) =====
+# 大文件: 可由 scripts/patterns/stock_talib_signals.py 重新生成 (52 秒)
+reports/pattern_events/stock_talib_signals.parquet
+reports/pattern_events/talib_sector_patterns.parquet
+reports/pattern_events/selection_power_*_pairs.parquet

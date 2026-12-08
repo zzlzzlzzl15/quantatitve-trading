@@ -72,6 +72,11 @@ def main() -> int:
     rows = []
     total_signals = 0
     for sym, g in df.group_by("symbol"):
+        # ⚠️ Polars 的 group_by 迭代产出**元组键** —— 直接把 `sym` 当板块代码
+        #    写进结果, 会得到 List(String) 类型的 symbol 列 (实测 146 万行全是
+        #    `["881101.TI"]` 这种单元素列表)。必须取第一个元素。
+        if isinstance(sym, (list, tuple)):
+            sym = sym[0]
         o = g["open"].to_numpy()
         h = g["high"].to_numpy()
         l = g["low"].to_numpy()
@@ -85,6 +90,7 @@ def main() -> int:
         for key, arr in signals.items():
             name, direction, _fn = PATTERN_INDEX.get(key, (key, "neutral", ""))
             idxs = np.flatnonzero((np.abs(arr) >= args.min_strength) & edges[key])
+            total_signals += len(idxs)
             for i in idxs:
                 rec = {
                     "symbol": sym,
@@ -100,7 +106,6 @@ def main() -> int:
                     v = fwd[hh][int(i)]
                     rec[f"fwd_{hh}"] = float(v) if v == v else None
                 rows.append(rec)
-        total_signals += len(idxs)
 
     out = pl.DataFrame(rows) if rows else pl.DataFrame()
     if out.height:

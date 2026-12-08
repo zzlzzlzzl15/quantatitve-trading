@@ -260,6 +260,83 @@ def main() -> int:
             int(y): float(r["ic_mean"]) for y, r in yr.iterrows()}})
     out["IC逐年"] = ic_rows
 
+    # ══ 检验 3b: 同日相关性的**传导链** (关键) ══
+    print(f"\n{'='*80}\n检验 3b: 同日相关性的传导链 (信号层有泄漏? 进 P&L 了吗?)\n{'='*80}",
+          flush=True)
+    print("  用户猜测: '用了本日的因子预测本日的价格' —— 部分成立, 但要看是否传导到 P&L。")
+    print("  引擎时点链: signal[t]→target[t]→held[t]=target[t-2]→spot[t]=held[t]*ret[t]")
+
+    def daily_corr(a_df, b_df):
+        vals = []
+        for d in a_df.index:
+            a = a_df.loc[d]
+            b = b_df.loc[d] if d in b_df.index else None
+            if b is None:
+                continue
+            m_ = pd.concat([a, b], axis=1).dropna()
+            if len(m_) < 10:
+                continue
+            vals.append(m_.iloc[:, 0].corr(m_.iloc[:, 1]))
+        return float(np.nanmean(vals)) if vals else float("nan")
+
+    held = res["held_weights"]
+    ret = eng.ret
+    chain = {
+        "corr(sig[t], ret[t])": daily_corr(res["signal"], ret),
+        "corr(held[t], ret[t])": daily_corr(held, ret),
+        "corr(sig[t], ret[t+1])": daily_corr(res["signal"], ret.shift(-1)),
+        "corr(held[t], ret[t+1])": daily_corr(held, ret.shift(-1)),
+    }
+    for k, v in chain.items():
+        print(f"    {k:<28} = {v:+.5f}")
+    print("  → corr(held[t], ret[t]) ≈ 0 说明泄漏**没进 P&L** (2 日滞后抵消)")
+    out["传导链"] = chain
+
+    # ══ 检验 3c: 逐信号定位同日相关性 ══
+    print(f"\n  逐信号定位 (哪些信号与当日收益高度相关):")
+    print(f"    {'信号':<24} {'corr(sig[t],ret[t])':>20} {'corr(sig[t],ret[t+1])':>22} {'比值':>8}")
+    sig_leak = []
+    for nm, s_ in sigs.items():
+        if s_.empty:
+            continue
+        c0 = daily_corr(s_, ret)
+        c1 = daily_corr(s_, ret.shift(-1))
+        ratio = c0 / c1 if abs(c1) > 1e-9 else float("nan")
+        flag = "  ⚠️" if (ratio > 1.5 and abs(c0) > 0.02) else ""
+        print(f"    {nm:<24} {c0:>+20.5f} {c1:>+22.5f} {ratio:>8.2f}{flag}")
+        sig_leak.append({"signal": nm, "同日相关": c0, "次日相关": c1, "比值": ratio})
+    out["逐信号同日相关"] = sig_leak
+
+    # ══ 检验 3d: carry 与 spot 的重复计算 ══
+    print(f"\n{'='*80}\n检验 3d: carry 与 spot 是否重复计算\n{'='*80}", flush=True)
+    # 用更接近实盘的 carry_event (只在换月瞬间兑现) 替换逐日计提的 carry_daily
+    orig_carry = eng.carry_daily
+    ce_path = ROOT / "data" / "futures_cn_1d" / "panel" / "continuous.csv"
+    if ce_path.exists():
+        cont = pd.read_csv(ce_path, parse_dates=["date"])
+        ce = cont.pivot_table(index="date", columns="stem",
+                               values="carry_event", aggfunc="sum").fillna(0.0)
+        ce.index = pd.to_datetime(ce.index)
+        eng.carry_daily = ce.reindex(orig_carry.index).fillna(0.0)
+        r_ce = build(eng, sigs, cfg)
+        m_ce = monthly(r_ce["net"])
+        eng.carry_daily = orig_carry * 0.5
+        r_half = build(eng, sigs, cfg)
+        m_half = monthly(r_half["net"])
+        eng.carry_daily = orig_carry * 0
+        r_zero = build(eng, sigs, cfg)
+        m_zero = monthly(r_zero["net"])
+        eng.carry_daily = orig_carry
+        for label, rr, mm in [("逐日计提 (当前)", res, monthly(net)),
+                              ("只在换月日兑现 (更接近实盘)", r_ce, m_ce),
+                              ("carry 减半", r_half, m_half),
+                              ("carry 置零 (纯 spot)", r_zero, m_zero)]:
+            ann = (1 + mm).prod() ** (12 / len(mm)) - 1
+            sh = evaluate(rr["net"], rr["gross"], rr["turnover"], "")["sharpe"]
+            print(f"  {label:<32} 夏普 {sh:+7.3f} | 胜率 {(mm>0).mean():>6.2%} | 年化 {ann:+.2%}")
+            out.setdefault("carry口径", []).append(
+                {"口径": label, "夏普": sh, "胜率": float((mm > 0).mean()), "年化": float(ann)})
+
     # ══ 检验 4: 月胜率的结构 ══
     print(f"\n{'='*80}\n检验 4: 月胜率的结构 (是不是'每月小赚')\n{'='*80}",
           flush=True)

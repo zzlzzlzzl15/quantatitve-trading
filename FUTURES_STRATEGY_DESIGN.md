@@ -4,6 +4,14 @@
 > 品种池：67 个（84 个品种中剔除 17 个流动性不足的僵尸品种）
 > 复现脚本：`scripts/futures_backtest.py`、`scripts/futures_stability.py`、`scripts/futures_robustness.py`、`scripts/futures_config_scan.py`、`scripts/diagnose_signals.py`
 >
+> **2026-12-08 补充**: 补上了本方案原先缺的两项 ——
+> ① **可实现层体检** (`scripts/patterns/futures_capacity.py`): 有效持仓数 (1/HHI)、
+>    Top5 集中度、容量测算、收益集中度;
+> ② **保证金模型与爆仓压力测试** (`scripts/patterns/futures_margin.py`): 288 组
+>    (保证金率 × 追保线 × 目标波动 × 最大占用 × 杠杆 × 保证金基准),
+>    **0 次爆仓**, 策略自身杠杆的最小权益率 2.42。
+>    详见 [FUTURES_LIVE_ROADMAP.md](./docs/FUTURES_LIVE_ROADMAP.md)。
+>
 > **成交口径（2026-11-26 全项目统一）**：因子在 T 日收盘算出 → **T+1 收盘成交** → 持仓吃到 bar `[T+1, T+2]`
 > （`scripts/futures_backtest.py --exec-lag 2`，与 qlib 股票回测口径完全一致）。
 > 本文所有数字均为该口径下的重跑结果；旧版本「年化 23.54% / 夏普 2.67」是「因子当天收盘价当天成交」的乐观口径，**已作废**。

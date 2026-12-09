@@ -88,3 +88,7 @@ reports/pattern_events/selection_power_*_pairs.parquet
 # 大文件: 网格突破研究产出 (>900MB), 禁止入库
 reports/pattern_events/grid_breakout_study.parquet
 reports/pattern_events/grid_breakout_*.parquet
+
+# 大体积研究产出: 只入库脚本与精简结果, 原始 parquet 不入库
+reports/pattern_events/reversal_study.parquet
+reports/pattern_events/index_regime_timing_nav.csv

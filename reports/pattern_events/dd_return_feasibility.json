@@ -1,0 +1,488 @@
+{
+  "沪深300基准": {
+    "cagr": 0.0663225895000501,
+    "vol": 0.24579484541543695,
+    "max_dd": -0.7230384458454895,
+    "calmar": 0.09172761127867186,
+    "ret_per_dd": 0.09172761127867186
+  },
+  "杠杆阶梯_数学边界": [
+    {
+      "leverage": 0.25,
+      "cagr": 0.021984094523621156,
+      "vol": 0.06144871135385924,
+      "max_dd": -0.25937622532845495,
+      "calmar": 0.0847575543817947,
+      "ret_per_dd": 0.0847575543817947,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    },
+    {
+      "leverage": 0.5,
+      "cagr": 0.04050409500723973,
+      "vol": 0.12289742270771847,
+      "max_dd": -0.45897181225854444,
+      "calmar": 0.08824963521817168,
+      "ret_per_dd": 0.08824963521817168,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    },
+    {
+      "leverage": 0.75,
+      "cagr": 0.05534388485522812,
+      "vol": 0.1843461340615777,
+      "max_dd": -0.6102027709663362,
+      "calmar": 0.0906975311953825,
+      "ret_per_dd": 0.0906975311953825,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    },
+    {
+      "leverage": 1.0,
+      "cagr": 0.0663225895000501,
+      "vol": 0.24579484541543695,
+      "max_dd": -0.7230384458454895,
+      "calmar": 0.09172761127867186,
+      "ret_per_dd": 0.09172761127867186,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    },
+    {
+      "leverage": 1.5,
+      "cagr": 0.07616901061717019,
+      "vol": 0.3686922681231554,
+      "max_dd": -0.8659417144344399,
+      "calmar": 0.08796089776887277,
+      "ret_per_dd": 0.08796089776887277,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    },
+    {
+      "leverage": 2.0,
+      "cagr": 0.06941357354641786,
+      "vol": 0.4915896908308739,
+      "max_dd": -0.9387047500898812,
+      "calmar": 0.07394611941589888,
+      "ret_per_dd": 0.07394611941589888,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    },
+    {
+      "leverage": 3.0,
+      "cagr": 0.007147365919116355,
+      "vol": 0.7373845362463108,
+      "max_dd": -0.9934823670731739,
+      "calmar": 0.007194255435224975,
+      "ret_per_dd": 0.007194255435224975,
+      "meets_mdd10": false,
+      "meets_cagr40": false
+    }
+  ],
+  "三年滚动窗口": {
+    "n_windows": 229,
+    "n_with_mdd_le_10pct": 0,
+    "pct": 0.0,
+    "cagr_of_ok_mean": null,
+    "cagr_of_ok_max": null,
+    "cagr_of_ok_p95": null,
+    "cagr_all_mean": 0.059451431433549355,
+    "ret_per_dd_median": 0.1464338817061728
+  },
+  "所需条件": [
+    {
+      "target_cagr": 0.4,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 2.0,
+      "max_drawdown_allowed": 0.2,
+      "note": "若能达到 年化/回撤 = 2.0, 则回撤 20.0% 对应年化 40%"
+    },
+    {
+      "target_cagr": 0.4,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 2.5,
+      "max_drawdown_allowed": 0.16,
+      "note": "若能达到 年化/回撤 = 2.5, 则回撤 16.0% 对应年化 40%"
+    },
+    {
+      "target_cagr": 0.4,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 3.0,
+      "max_drawdown_allowed": 0.13333333333333333,
+      "note": "若能达到 年化/回撤 = 3.0, 则回撤 13.3% 对应年化 40%"
+    },
+    {
+      "target_cagr": 0.4,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 3.5,
+      "max_drawdown_allowed": 0.1142857142857143,
+      "note": "若能达到 年化/回撤 = 3.5, 则回撤 11.4% 对应年化 40%"
+    },
+    {
+      "target_cagr": 0.3,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 2.0,
+      "max_drawdown_allowed": 0.15,
+      "note": "若能达到 年化/回撤 = 2.0, 则回撤 15.0% 对应年化 30%"
+    },
+    {
+      "target_cagr": 0.3,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 2.5,
+      "max_drawdown_allowed": 0.12,
+      "note": "若能达到 年化/回撤 = 2.5, 则回撤 12.0% 对应年化 30%"
+    },
+    {
+      "target_cagr": 0.3,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 3.0,
+      "max_drawdown_allowed": 0.09999999999999999,
+      "note": "若能达到 年化/回撤 = 3.0, 则回撤 10.0% 对应年化 30%"
+    },
+    {
+      "target_cagr": 0.3,
+      "target_mdd": 0.1,
+      "assumed_ret_per_dd": 3.5,
+      "max_drawdown_allowed": 0.08571428571428572,
+      "note": "若能达到 年化/回撤 = 3.5, 则回撤 8.6% 对应年化 30%"
+    },
+    {
+      "target_cagr": 0.25,
+      "target_mdd": 0.12,
+      "assumed_ret_per_dd": 2.0,
+      "max_drawdown_allowed": 0.125,
+      "note": "若能达到 年化/回撤 = 2.0, 则回撤 12.5% 对应年化 25%"
+    },
+    {
+      "target_cagr": 0.25,
+      "target_mdd": 0.12,
+      "assumed_ret_per_dd": 2.5,
+      "max_drawdown_allowed": 0.1,
+      "note": "若能达到 年化/回撤 = 2.5, 则回撤 10.0% 对应年化 25%"
+    },
+    {
+      "target_cagr": 0.25,
+      "target_mdd": 0.12,
+      "assumed_ret_per_dd": 3.0,
+      "max_drawdown_allowed": 0.08333333333333333,
+      "note": "若能达到 年化/回撤 = 3.0, 则回撤 8.3% 对应年化 25%"
+    },
+    {
+      "target_cagr": 0.25,
+      "target_mdd": 0.12,
+      "assumed_ret_per_dd": 3.5,
+      "max_drawdown_allowed": 0.07142857142857142,
+      "note": "若能达到 年化/回撤 = 3.5, 则回撤 7.1% 对应年化 25%"
+    }
+  ],
+  "MDD<=10%_最长连续区间": {
+    "days": 137,
+    "years": 0.56,
+    "start": "2006-01-05",
+    "end": "2006-08-01",
+    "cagr_in_window": 0.408335440231564
+  },
+  "MDD<=10%_全历史区段": [],
+  "合成alpha策略_MDD分布": [
+    {
+      "target_cagr": 0.1,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 0.8712,
+      "median_mdd": -0.07435471348869815,
+      "implied_ret_per_dd": 1.3449046510709763
+    },
+    {
+      "target_cagr": 0.1,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 0.2726,
+      "median_mdd": -0.11607585158195394,
+      "implied_ret_per_dd": 0.8615056330592261
+    },
+    {
+      "target_cagr": 0.1,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.0243,
+      "median_mdd": -0.1616521631802752,
+      "implied_ret_per_dd": 0.6186121981459634
+    },
+    {
+      "target_cagr": 0.1,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.00015,
+      "median_mdd": -0.21068170734931863,
+      "implied_ret_per_dd": 0.47464965638519363
+    },
+    {
+      "target_cagr": 0.1,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.2853987893698229,
+      "implied_ret_per_dd": 0.35038691026267427
+    },
+    {
+      "target_cagr": 0.1,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.41144605406305684,
+      "implied_ret_per_dd": 0.2430452279527132
+    },
+    {
+      "target_cagr": 0.15,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 0.98515,
+      "median_mdd": -0.05733846300194895,
+      "implied_ret_per_dd": 2.6160450096979657
+    },
+    {
+      "target_cagr": 0.15,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 0.6387,
+      "median_mdd": -0.0915214699482132,
+      "implied_ret_per_dd": 1.6389596898397336
+    },
+    {
+      "target_cagr": 0.15,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.1236,
+      "median_mdd": -0.12990375289866518,
+      "implied_ret_per_dd": 1.154701050992818
+    },
+    {
+      "target_cagr": 0.15,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.0072,
+      "median_mdd": -0.17205145521417858,
+      "implied_ret_per_dd": 0.8718322074827685
+    },
+    {
+      "target_cagr": 0.15,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.23796926369069454,
+      "implied_ret_per_dd": 0.6303335047292729
+    },
+    {
+      "target_cagr": 0.15,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.3535018003869136,
+      "implied_ret_per_dd": 0.4243259859944773
+    },
+    {
+      "target_cagr": 0.2,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 0.9985,
+      "median_mdd": -0.047054022121289785,
+      "implied_ret_per_dd": 4.250433671418477
+    },
+    {
+      "target_cagr": 0.2,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 0.8742,
+      "median_mdd": -0.07605275471892115,
+      "implied_ret_per_dd": 2.6297535275239947
+    },
+    {
+      "target_cagr": 0.2,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.3444,
+      "median_mdd": -0.10919565765105871,
+      "implied_ret_per_dd": 1.8315746642518702
+    },
+    {
+      "target_cagr": 0.2,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.0362,
+      "median_mdd": -0.1463111195265006,
+      "implied_ret_per_dd": 1.3669501036370308
+    },
+    {
+      "target_cagr": 0.2,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.00015,
+      "median_mdd": -0.20530504119537235,
+      "implied_ret_per_dd": 0.9741602000394917
+    },
+    {
+      "target_cagr": 0.2,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.3105080735610656,
+      "implied_ret_per_dd": 0.6441056353424167
+    },
+    {
+      "target_cagr": 0.25,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 0.99995,
+      "median_mdd": -0.039942837248862884,
+      "implied_ret_per_dd": 6.258944462116725
+    },
+    {
+      "target_cagr": 0.25,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 0.9613,
+      "median_mdd": -0.06564070177970621,
+      "implied_ret_per_dd": 3.8086125410269633
+    },
+    {
+      "target_cagr": 0.25,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.592,
+      "median_mdd": -0.09515032396277939,
+      "implied_ret_per_dd": 2.627421427359451
+    },
+    {
+      "target_cagr": 0.25,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.1219,
+      "median_mdd": -0.12747392432429172,
+      "implied_ret_per_dd": 1.9611854057619174
+    },
+    {
+      "target_cagr": 0.25,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.0014,
+      "median_mdd": -0.18116049102367054,
+      "implied_ret_per_dd": 1.379991843626295
+    },
+    {
+      "target_cagr": 0.25,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.2775570731795273,
+      "implied_ret_per_dd": 0.9007156515096155
+    },
+    {
+      "target_cagr": 0.3,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 0.99995,
+      "median_mdd": -0.03495246948725789,
+      "implied_ret_per_dd": 8.583084525955073
+    },
+    {
+      "target_cagr": 0.3,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 0.99115,
+      "median_mdd": -0.05759945530462918,
+      "implied_ret_per_dd": 5.208382586491047
+    },
+    {
+      "target_cagr": 0.3,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.78815,
+      "median_mdd": -0.08373003556441111,
+      "implied_ret_per_dd": 3.582943659079407
+    },
+    {
+      "target_cagr": 0.3,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.2703,
+      "median_mdd": -0.11344990381395897,
+      "implied_ret_per_dd": 2.6443389541515656
+    },
+    {
+      "target_cagr": 0.3,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.0057,
+      "median_mdd": -0.16263585059518065,
+      "implied_ret_per_dd": 1.8446117439797116
+    },
+    {
+      "target_cagr": 0.3,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.25290680636463586,
+      "implied_ret_per_dd": 1.18620769568165
+    },
+    {
+      "target_cagr": 0.4,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 1.0,
+      "median_mdd": -0.02758066259599573,
+      "implied_ret_per_dd": 14.502914808800627
+    },
+    {
+      "target_cagr": 0.4,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 0.9993,
+      "median_mdd": -0.04626321567659292,
+      "implied_ret_per_dd": 8.646178052045393
+    },
+    {
+      "target_cagr": 0.4,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.95675,
+      "median_mdd": -0.06818690010855466,
+      "implied_ret_per_dd": 5.866229427693494
+    },
+    {
+      "target_cagr": 0.4,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.6333,
+      "median_mdd": -0.09311137007710846,
+      "implied_ret_per_dd": 4.295930772673063
+    },
+    {
+      "target_cagr": 0.4,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.0537,
+      "median_mdd": -0.1352522344494827,
+      "implied_ret_per_dd": 2.9574372773072506
+    },
+    {
+      "target_cagr": 0.4,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0,
+      "median_mdd": -0.21299442887395004,
+      "implied_ret_per_dd": 1.8779833919351936
+    },
+    {
+      "target_cagr": 0.5,
+      "vol": 0.06,
+      "p_mdd_le_10pct": 1.0,
+      "median_mdd": -0.022828526398760207,
+      "implied_ret_per_dd": 21.90242117542701
+    },
+    {
+      "target_cagr": 0.5,
+      "vol": 0.08,
+      "p_mdd_le_10pct": 1.0,
+      "median_mdd": -0.038837068231974414,
+      "implied_ret_per_dd": 12.874298260967903
+    },
+    {
+      "target_cagr": 0.5,
+      "vol": 0.1,
+      "p_mdd_le_10pct": 0.99325,
+      "median_mdd": -0.05782663192546833,
+      "implied_ret_per_dd": 8.646535054029096
+    },
+    {
+      "target_cagr": 0.5,
+      "vol": 0.12,
+      "p_mdd_le_10pct": 0.8662,
+      "median_mdd": -0.07938262673105007,
+      "implied_ret_per_dd": 6.29860739798911
+    },
+    {
+      "target_cagr": 0.5,
+      "vol": 0.15,
+      "p_mdd_le_10pct": 0.2166,
+      "median_mdd": -0.11582345856148651,
+      "implied_ret_per_dd": 4.316914778836171
+    },
+    {
+      "target_cagr": 0.5,
+      "vol": 0.2,
+      "p_mdd_le_10pct": 0.0001,
+      "median_mdd": -0.18586611054910457,
+      "implied_ret_per_dd": 2.6901084792857026
+    }
+  ],
+  "约束40_10下最高可达年化": {
+    "target_cagr": 0.5,
+    "vol": 0.06,
+    "p_mdd_le_10pct": 1.0,
+    "median_mdd": -0.022828526398760207,
+    "implied_ret_per_dd": 21.90242117542701
+  }
+}

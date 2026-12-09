@@ -84,3 +84,7 @@ reports/pattern_events/sc_*.parquet
 reports/pattern_events/stock_talib_signals.parquet
 reports/pattern_events/talib_sector_patterns.parquet
 reports/pattern_events/selection_power_*_pairs.parquet
+
+# 大文件: 网格突破研究产出 (>900MB), 禁止入库
+reports/pattern_events/grid_breakout_study.parquet
+reports/pattern_events/grid_breakout_*.parquet

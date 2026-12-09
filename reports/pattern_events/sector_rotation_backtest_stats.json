@@ -1,0 +1,37 @@
+{
+  "年化": 0.004944927679758404,
+  "总收益": 0.02069908596317016,
+  "夏普": 0.2051212210639463,
+  "最大回撤": -0.6500409284794373,
+  "基准年化": 0.0221915652676532,
+  "超额": -0.017246637587894798,
+  "交易数": 280,
+  "逐年为正": "3/5",
+  "逐年": {
+    "2022": -0.059384769247267655,
+    "2025": -0.4076218266902737,
+    "2023": 0.3624125481112299,
+    "2026": 0.242571558473623,
+    "2024": 0.06079470438321666
+  },
+  "参数": {
+    "start": "2022-10-01",
+    "end": null,
+    "capital": 100000.0,
+    "window": 5,
+    "top_sectors": 3,
+    "top_stocks": 3,
+    "max_positions": 6,
+    "hold_days": 20,
+    "stop_loss": -0.07,
+    "min_amount20": 50000000.0,
+    "max_weight": 0.25,
+    "rank_by": "momentum",
+    "no_state_filter": false,
+    "no_mkt_resonance": false,
+    "random_sectors": false,
+    "random_stocks": false,
+    "seed": 20240101,
+    "out": "/Users/zzl/Desktop/个人文件夹/量化交易/reports/pattern_events/sector_rotation_backtest.parquet"
+  }
+}

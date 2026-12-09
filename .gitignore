@@ -92,3 +92,14 @@ reports/pattern_events/grid_breakout_*.parquet
 # 大体积研究产出: 只入库脚本与精简结果, 原始 parquet 不入库
 reports/pattern_events/reversal_study.parquet
 reports/pattern_events/index_regime_timing_nav.csv
+
+# ===== 目录重整后新增的忽略项 (2026-12-09) =====
+# 重整过程中删除的目录, 防止复现
+external/QuantMind/
+logs/
+catboost_info/
+.tmp_tsp_push/
+.tmp_nested_git/
+
+# 大文件: Donchian 个股研究产出 (~49MB), 可由脚本重新生成
+reports/pattern_events/donchian_stock_study.parquet

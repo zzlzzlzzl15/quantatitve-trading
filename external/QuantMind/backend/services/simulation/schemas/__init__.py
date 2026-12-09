@@ -1,3 +1,0 @@
-"""
-Simulation schemas sub-package
-"""

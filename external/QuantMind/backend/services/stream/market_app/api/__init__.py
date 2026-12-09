@@ -1,2 +1,0 @@
-"""Stream market API package."""
-

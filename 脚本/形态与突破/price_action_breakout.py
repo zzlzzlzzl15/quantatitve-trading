@@ -229,12 +229,6 @@ def generate_signals(px: pd.DataFrame, ohlc: dict, w_swing: int = 5,
     n, m = c.shape
 
     sh, sl = np.full_like(c, np.nan), np.full_like(c, np.nan)
-    for j in range(m):
-        s_h, s_l = swing_levels(h[:, j], l[:, j], w_swing)
-        # ⚠️ lag = w_swing: 位置 i 的 swing 需 i+w 才能确认, 所以 i 日只能用 sh[i-w]
-        sh[:, j] = carry_forward(s_h, lag=w_swing)
-        sl[:, j] = carry_forward(s_l, lag=w_swing)
-
     direction = np.zeros((n, m), dtype=int)
     kind = np.full((n, m), "", dtype=object)
     key_level = np.full((n, m), np.nan)
@@ -242,38 +236,77 @@ def generate_signals(px: pd.DataFrame, ohlc: dict, w_swing: int = 5,
     follow = np.zeros((n, m), dtype=bool)
 
     for j in range(m):
-        rel = bar_breakout_relation(o[:, j], h[:, j], l[:, j], c[:, j])
+        s_h, s_l = swing_levels(h[:, j], l[:, j], w_swing)
+        # ⚠️ lag = w_swing: 位置 i 的 swing 需 i+w 才能确认, 所以 i 日只能用 sh[i-w]
+        sh[:, j] = carry_forward(s_h, lag=w_swing)
+        sl[:, j] = carry_forward(s_l, lag=w_swing)
+
+        # 前一根K线的高低点 (框架的"逐根比较")
+        prev_h = np.concatenate([[np.nan], h[:-1, j]])
+        prev_l = np.concatenate([[np.nan], l[:-1, j]])
+
         for i in range(2, n - 2):
-            # ── 做多: 实体收在前高之上, 且突破的是已确认 swing high ──
-            if rel["up_ok"][i] and np.isfinite(sh[i, j]):
-                lvl = sh[i, j]
-                # 突破的是**关键位** (收盘显著高于它, 而非擦边)
-                if not require_key_level or c[i, j] > lvl:
-                    ft = (c[i + 1, j] > lvl) if require_follow else True
+            k_up = sh[i, j]      # 最近已确认的 swing high
+            k_dn = sl[i, j]      # 最近已确认的 swing low
+
+            # ══ 相对**关键位**的突破关系 (框架 line 154-176) ══
+            # ⚠️⚠️ 判定必须相对**关键位**, 不是相对前一根K线!
+            #   第一版用 rel["up_fail"] (相对前一根的高点), 结果任何"创新高但
+            #   没收到前高之上"的K线都被标成"突破失败" —— 310 个 vs 4 个突破成功,
+            #   而且"距关键位 -10%"意味着价格根本没触及关键位。完全是噪声。
+
+            # ── 多头突破成功: 实体收在关键位之上 ──
+            if np.isfinite(k_up) and c[i, j] > k_up:
+                # 要求**确实是穿越** (前一根还在关键位之下), 否则是早就突破了
+                if not require_key_level or not (c[i - 1, j] > k_up):
+                    ft = (c[i + 1, j] > k_up) if require_follow else True
                     direction[i, j] = 1
                     kind[i, j] = "突破成功"
-                    key_level[i, j] = lvl
+                    key_level[i, j] = k_up
                     follow[i, j] = bool(ft)
-            # ── 做空: 实体收在前低之下 ──
-            elif rel["dn_ok"][i] and np.isfinite(sl[i, j]):
-                lvl = sl[i, j]
-                if not require_key_level or c[i, j] < lvl:
-                    ft = (c[i + 1, j] < lvl) if require_follow else True
+                    continue
+
+            # ── 空头突破成功: 实体收在关键位之下 ──
+            if np.isfinite(k_dn) and c[i, j] < k_dn:
+                if not require_key_level or not (c[i - 1, j] < k_dn):
+                    ft = (c[i + 1, j] < k_dn) if require_follow else True
                     direction[i, j] = -1
                     kind[i, j] = "突破成功"
-                    key_level[i, j] = lvl
+                    key_level[i, j] = k_dn
                     follow[i, j] = bool(ft)
-            # ── 失败突破 (框架: "影线要当成失败突破的痕迹来读") ──
-            elif rel["up_fail"][i] and np.isfinite(sh[i, j]):
-                direction[i, j] = -1       # 多头突破失败 → 反向
+                    continue
+
+            # ── 多头突破失败: **触及**关键位但收回 (上影线) ──
+            #     框架: "曾经越过前高但收回：多头突破失败, 常表现为上影线"
+            if np.isfinite(k_up) and h[i, j] > k_up and c[i, j] <= k_up:
+                ft = (c[i + 1, j] < k_up) if require_follow else True
+                direction[i, j] = -1
                 kind[i, j] = "突破失败"
-                key_level[i, j] = sh[i, j]
-                follow[i, j] = bool(c[i + 1, j] < sh[i, j]) if require_follow else True
-            elif rel["dn_fail"][i] and np.isfinite(sl[i, j]):
+                key_level[i, j] = k_up
+                follow[i, j] = bool(ft)
+                continue
+
+            # ── 空头突破失败: 触及关键位但收回 (下影线) ──
+            if np.isfinite(k_dn) and l[i, j] < k_dn and c[i, j] >= k_dn:
+                ft = (c[i + 1, j] > k_dn) if require_follow else True
                 direction[i, j] = 1
                 kind[i, j] = "突破失败"
-                key_level[i, j] = sl[i, j]
-                follow[i, j] = bool(c[i + 1, j] > sl[i, j]) if require_follow else True
+                key_level[i, j] = k_dn
+                follow[i, j] = bool(ft)
+                continue
+
+            # ── 逐根关系 (框架 line 158-163): 无关键位时的辅助标示 ──
+            if not np.isfinite(k_up) and not np.isfinite(k_dn):
+                if np.isfinite(prev_h[i]) and c[i, j] > prev_h[i]:
+                    direction[i, j] = 1
+                    kind[i, j] = "逐根突破"
+                    key_level[i, j] = prev_h[i]
+                    follow[i, j] = bool(c[i + 1, j] > prev_h[i]) if require_follow else True
+                elif np.isfinite(prev_l[i]) and c[i, j] < prev_l[i]:
+                    direction[i, j] = -1
+                    kind[i, j] = "逐根突破"
+                    key_level[i, j] = prev_l[i]
+                    follow[i, j] = bool(c[i + 1, j] < prev_l[i]) if require_follow else True
 
     q = signal_bar_quality(o, h, l, c, direction)
     return {"direction": direction, "kind": kind, "key_level": key_level,

@@ -106,3 +106,6 @@ reports/pattern_events/donchian_stock_study.parquet
 
 # ETF 日线数据 (可由 脚本/数据获取/抓取ETF日线.py 重新生成)
 data/etf_daily/
+
+# OHLC 宽表缓存 (497MB, 可由 构建OHLC缓存.py 重新生成)
+reports/pattern_events/ohlc_wide.pkl

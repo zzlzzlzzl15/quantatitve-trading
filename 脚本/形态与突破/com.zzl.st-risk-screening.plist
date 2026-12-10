@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zzl.st-risk-screening</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/zzl/Desktop/个人文件夹/量化交易/.venv/bin/python</string>
+        <string>/Users/zzl/Desktop/个人文件夹/量化交易/脚本/形态与突破/ST风险预警.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易</string>
+
+    <!--
+        财报披露季:
+          一季报   4/30 前      → 5/1 跑一次 (刚好赶上)
+          半年报   8/31 前      → 9/1 跑一次
+          三季报   10/31 前     → 11/1 跑一次
+          年报     次年 4/30 前  → 次年 5/1 跑一次
+        另外每周一早上跑一次 (兜底: 捕捉临时公告的更正/预告)
+
+        每日 17:00 也跑一次 —— 财报之外的重大事项 (立案调查、债务违约)
+        可能当天出现, 而 ST 是**流动性事件**, 晚一天就可能买在跌停板上。
+    -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <!-- 财报季: 4/5, 5/1, 9/1, 11/1 -->
+        <dict><key>Month</key><integer>4</integer><key>Day</key><integer>5</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <dict><key>Month</key><integer>5</integer><key>Day</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <dict><key>Month</key><integer>8</integer><key>Day</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <dict><key>Month</key><integer>9</integer><key>Day</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <dict><key>Month</key><integer>10</integer><key>Day</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <dict><key>Month</key><integer>11</integer><key>Day</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <!-- 每周一 09:10 (兜底) -->
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>10</integer></dict>
+        <!-- 每个交易日 17:00 -->
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>0</integer></dict>
+    </array>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易/logs/st_risk_screening.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/zzl/Desktop/个人文件夹/量化交易/logs/st_risk_screening.launchd.err.log</string>
+</dict>
+</plist>

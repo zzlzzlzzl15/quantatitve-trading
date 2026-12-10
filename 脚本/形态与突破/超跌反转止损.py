@@ -196,16 +196,26 @@ def main() -> int:
     print("检测超跌信号并模拟出场 ...", flush=True)
     import pandas as pd
     rows = []
-    n_filtered = {"st": 0, "delist": 0, "limitdown": 0, "price": 0,
-                  "amount": 0, "young": 0}
+    n_filtered = {"st": 0, "delist": 0, "limitdown": 0, "limitup": 0,
+                  "price": 0, "amount": 0, "young": 0}
     for sym_key, g in df.group_by("symbol"):
         # polars v2: group_by 迭代产出的是**元组**键 → 取第一个元素
         sym = sym_key[0] if isinstance(sym_key, (tuple, list)) else sym_key
+        # 板块涨跌停档位
+        code = sym[:3]
+        if code in ("300", "301", "688", "689"):
+            board_pct = 0.20
+        elif sym.endswith(".BJ"):
+            board_pct = 0.30
+        else:
+            board_pct = 0.10
         c = g["close"].to_numpy().astype(float)
         o = g["open"].to_numpy().astype(float)
         h = g["high"].to_numpy().astype(float)
         ll = g["low"].to_numpy().astype(float)
         rc = g["raw_close"].to_numpy().astype(float)
+        rh = g["raw_high"].to_numpy().astype(float)
+        rl = g["raw_low"].to_numpy().astype(float)
         amt = g["amount"].to_numpy().astype(float)
         cld = g["consecutive_limit_downs"].to_numpy().astype(float)
         climax = g["pat_climax_limitdown"].to_numpy().astype(float)
@@ -219,18 +229,40 @@ def main() -> int:
         first_date = g["date"][0]
         dts = g["date"].to_list()
 
-        # 跌停标记: raw_close 相对**前一日 raw_close** 跌 9.5% 以上。
-        # (数据里没有 raw_open, 所以用"收盘 vs 前收"判断;
-        #  这对"卖不出"的判断是保守的 —— 连续跌停时 raw_close 会连续下移。)
+        # 跌停标记: raw_close 相对**前一日 raw_close** 跌到**板块档位**。
+        #
+        # ⚠️ 之前用统一的 9.5% 阈值 —— 对创业板/科创板 (20% 档) 和
+        #    北交所 (30% 档) 是**错的**: 它们跌 9.5% 根本没到跌停,
+        #    却被当成了"卖不掉", 导致出场路径被错误地顺延。
+        # 板块档位: 创业板(300/301)/科创板(688/689) 20%, 北交所 30%, 主板 10%。
         limit_down = np.zeros(n, dtype=bool)
         with np.errstate(divide="ignore", invalid="ignore"):
             prev_rc = np.roll(rc, 1)
-            limit_down[1:] = (prev_rc[1:] > 0) & (rc[1:] / prev_rc[1:] - 1 < -0.095)
+            limit_down[1:] = (prev_rc[1:] > 0) & \
+                (rc[1:] / prev_rc[1:] - 1 < -(board_pct - 0.004))
+
+        # 涨停标记 (买不进): raw_close 相对前收涨到板块档位, 且一字形态
+        # (raw_high == raw_low → 全天封死, 中间开板的其实能成交)
+        limit_up = np.zeros(n, dtype=bool)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            prev_rc_u = np.roll(rc, 1)
+            hit_up = (prev_rc_u > 0) & \
+                (rc / prev_rc_u - 1 > board_pct - 0.004)
+            rng = np.abs(rh - rl)
+            mid = (rh + rl) / 2.0
+            one_line = np.where(mid > 0, rng / np.where(mid > 0, mid, 1.0), 1.0) < 0.001
+            limit_up[1:] = hit_up[1:] & one_line[1:]
 
         for i in range(args.dn + 1, n - 1):
             if not np.isfinite(dn_line[i]):
                 continue
             if not (c[i] < dn_line[i]):
+                continue
+            # 0. 当日涨停 → **买不进** (T+1 开盘成交时封板)
+            #    实测在 40 万条超跌信号里只出现 0 次 (刚跌破 20 日最低的股票
+            #    不可能同日一字涨停), 但这是制度性约束, 必须显式处理。
+            if limit_up[i]:
+                n_filtered["limitup"] += 1
                 continue
             if not args.no_filters:
                 # 1. ST

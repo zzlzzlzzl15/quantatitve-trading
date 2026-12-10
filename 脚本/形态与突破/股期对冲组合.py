@@ -67,7 +67,14 @@ FEE_STOCK = 0.0013
 
 def stock_leg(start: str, mom_w: float = 0.25, top_k: int = 20,
                target_vol: float = 0.15) -> pd.Series:
-    """S15 最优配置的日收益。"""
+    """S15 最优配置的日收益 —— **带涨跌停成交约束**的版本。
+
+    ⚠️ 2026-12-09 修正: 原版没处理涨停买不进 / 跌停卖不出。
+       详见 `stock_trade_constraints.py`。
+    """
+    from quantlab.patterns.stock_trade_constraints import (
+        build_constrained_backtest, limit_flags_wide,
+    )
     with open(ROOT / "reports/stock_rotation/prepare_cache.pkl", "rb") as f:
         obj = pickle.load(f)
     wide = obj["wide"]
@@ -85,45 +92,10 @@ def stock_leg(start: str, mom_w: float = 0.25, top_k: int = 20,
 
     score = z(-dr.rolling(120, min_periods=80).std()) + \
         mom_w * z(px.shift(21) / px.shift(241) - 1.0)
-    valid = ((px >= 3.0) & (fac["hist_n"] >= 250) & (fac["amt20"] > 5e7))
-    valid &= ~pd.Series(px.columns).str.endswith(".BJ").to_numpy()[None, :]
-    score = score.where(valid)
-
-    keys = pd.Series([f"{d.year}-{d.month}" for d in px.index])
-    reb = (~keys.duplicated()).to_numpy()
-
-    holdings: dict[str, float] = {}
-    daily = np.zeros(n)
-    turnover = np.zeros(n)
-    for i in range(n):
-        if i > 0:
-            prev = px.iloc[i - 1]
-            cur = px.iloc[i]
-            r = (cur / prev - 1.0).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-            gross = float(sum(w * r.get(sym, 0.0) for sym, w in holdings.items()))
-        else:
-            gross = 0.0
-        if reb[i]:
-            picks = list(score.iloc[i].dropna().sort_values(ascending=False)
-                         .head(top_k).index)
-            if picks:
-                w_each = 1.0 / len(picks)
-                new_h = {s: w_each for s in picks}
-                all_syms = set(holdings) | set(new_h)
-                turnover[i] = sum(abs(new_h.get(s, 0.0) - holdings.get(s, 0.0))
-                                  for s in all_syms)
-                holdings = new_h
-        scale = 1.0
-        if target_vol is not None and i > 60:
-            realized = float(np.std(daily[max(0, i - 60):i], ddof=1)
-                             * np.sqrt(TRADING_DAYS))
-            if realized > target_vol and realized > 0:
-                scale = min(target_vol / realized, 1.0)
-        if scale < 1.0:
-            holdings = {s: w * scale for s, w in holdings.items()}
-            turnover[i] += sum(holdings.values()) * (1 - scale)
-        daily[i] = gross - turnover[i] * FEE_STOCK
-    return pd.Series(daily, index=px.index)
+    lu, ld = limit_flags_wide(wide, px.index)
+    r = build_constrained_backtest(px, score, fac, "combined", top_k, "M",
+                                   target_vol, 3.0, True, lu, ld)
+    return pd.Series(r["daily_ret"], index=px.index)
 
 
 # ---------------------------------------------------------------- 期货腿

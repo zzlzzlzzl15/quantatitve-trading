@@ -103,3 +103,6 @@ catboost_info/
 
 # 大文件: Donchian 个股研究产出 (~49MB), 可由脚本重新生成
 reports/pattern_events/donchian_stock_study.parquet
+
+# ETF 日线数据 (可由 脚本/数据获取/抓取ETF日线.py 重新生成)
+data/etf_daily/

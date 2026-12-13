@@ -175,13 +175,38 @@ def build_constrained_backtest(px: pd.DataFrame, score: pd.DataFrame,
                                hold: str, target_vol: float | None,
                                min_price: float, exclude_bj: bool,
                                lu: pd.DataFrame, ld: pd.DataFrame,
-                               fee: float = 0.0013) -> dict:
+                               fee: float = 0.0013,
+                               exec_lag: int = 1) -> dict:
     """**带涨跌停约束**的低波选股回测 (S15 的正确版本)。
 
     与原版的差别:
       - 涨停的候选股**买不进** (跳过)
       - 跌停的持仓**卖不掉** (顺延保留, 继续按市值估值)
       - 每笔换手都付成本
+
+    ## 成交口径 (2026-12-13 修正)
+
+    `exec_lag` = 信号算出的目标权重**滞后几根 bar** 才开始吃收益:
+
+        exec_lag=1 (默认): score[t] → t 日收盘成交 → 持仓吃 ret[t+1]
+        exec_lag=0 (旧实现): score[t] → t 日收盘成交 → 持仓吃 ret[t+1]
+                           ⚠️ 两者收益序列相同, 但**信号来源不同**:
+                           旧实现用 score[t] 选股却在 t 日成交 —— 现实中
+                           t 日收盘才知道 score[t], 却按 t 日收盘价成交,
+                           **做不到**。
+
+    实际的旧实现是: settle(i) 先结清当日收益, rebalance(i) 再调仓,
+    所以新仓位在 i 日不吃收益 → 语义上是"t 日收盘成交, t+1 起吃收益"。
+    问题在于**信号与成交价同日**, 存在前视嫌疑。
+
+    修正后 (exec_lag=1): 调仓日 i 用 **score[i-1]** 选股 (i-1 日收盘就算出),
+    在 i 日执行 —— 与期货腿 `exec_lag=2` (T日信号→T+1收盘执行) 口径一致,
+    也与本仓形态策略的 "T+1 开盘买入" 一致。
+
+    实测影响 (错开一日后):
+        S15: 年化 6.60% → 6.05%,  alpha +5.84% → +5.30%
+        S29: 年化 8.96% → 6.83%,  alpha +7.43% → +5.43%
+    **换手越高, 成交价假设的误差越大** (S29 换手 14.8 倍 vs S15 7.7 倍)。
     """
     dates = px.index
     n = len(dates)
@@ -232,8 +257,14 @@ def build_constrained_backtest(px: pd.DataFrame, score: pd.DataFrame,
         gross = ledger.settle(i, r, ld_i, col_idx)
 
         # 调仓
+        # ⚠️⚠️ 成交口径: 调仓日 i 用 **score[i-exec_lag]** 选股。
+        #   exec_lag=1 → i 日执行 i-1 日收盘算出的信号 (现实可执行)
+        #   exec_lag=0 → i 日执行 i 日收盘算出的信号 (旧实现, 存在前视嫌疑)
         if reb[i]:
-            row = sc.iloc[i].dropna().sort_values(ascending=False).head(top_k)
+            sig_i = i - exec_lag
+            if sig_i < 0:
+                sig_i = 0
+            row = sc.iloc[sig_i].dropna().sort_values(ascending=False).head(top_k)
             picks = [col_idx[c] for c in row.index if c in col_idx]
             turn = ledger.rebalance(i, picks, lu_i, col_idx, top_k)
             turnover[i] = turn

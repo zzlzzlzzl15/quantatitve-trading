@@ -90,8 +90,9 @@ def stock_leg_curves() -> dict:
     out = {}
     for name, sc in (("股票·S15 低波1.0+动量0.25", zl + 0.25 * zm),
                       ("股票·S29 低波0.75+动量0.50", 0.75 * zl + 0.50 * zm)):
+        # ⚠️ exec_lag=1 (默认): T日信号 → T+1 执行 (现实可执行口径)
         r = build_constrained_backtest(px, sc, fac, "combined", 20, "M",
-                                       0.15, 3.0, True, lu, ld)
+                                       0.15, 3.0, True, lu, ld, exec_lag=1)
         out[name] = to_nav(pd.Series(r["daily_ret"],
                                      index=px.index[:len(r["daily_ret"])]))
     return out
@@ -221,8 +222,8 @@ def main() -> int:
         "期货·商品46 (2019+)": "主方案: 15万+目标波动12%, 年化37.43%/回撤-9.81%",
         "三腿·期货70+新股票腿10+ETF20": "年化/回撤比4.08 (本仓最高); ETF数据从2019起",
         "三腿·期货70+S15股票腿10+ETF20": "新旧股票腿对照; ETF数据从2019起",
-        "股票·S15 低波1.0+动量0.25": "alpha+5.84%, beta0.193, 随机对照100%分位",
-        "股票·S29 低波0.75+动量0.50": "alpha+7.43%, beta0.368, 随机对照100%分位",
+        "股票·S15 低波1.0+动量0.25": "alpha+5.30%, beta0.196, 随机对照100%分位 (T+1口径)",
+        "股票·S29 低波0.75+动量0.50": "alpha+5.43%, beta0.371, 随机对照100%分位 (T+1口径)",
     }
     categories = {
         "期货·商品46 (全样本)": "期货",

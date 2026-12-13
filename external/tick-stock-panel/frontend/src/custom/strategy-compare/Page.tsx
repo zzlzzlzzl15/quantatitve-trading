@@ -154,13 +154,29 @@ export function StrategyCompare() {
 
   const ct = useChartTheme()
 
+  // 曲线表可能超过单次上限 (ext-data /rows 的 limit 上限 20000)。
+  // 分页拉全, 否则靠后的曲线会**整条缺失** (比截断更糟)。
   const navQuery = useQuery({
     queryKey: QK.extDataRows(NAV_TABLE, undefined, NAV_LIMIT, '策略,分类,日期,nav,drawdown,口径'),
-    queryFn: () =>
-      api.extDataRows(NAV_TABLE, {
-        limit: NAV_LIMIT,
-        columns: ['策略', '分类', '日期', 'nav', 'drawdown', '口径'],
-      }),
+    queryFn: async () => {
+      const cols = ['策略', '分类', '日期', 'nav', 'drawdown', '口径']
+      const first = await api.extDataRows(NAV_TABLE, { limit: NAV_LIMIT, columns: cols })
+      const total = first.total ?? (first.rows?.length ?? 0)
+      const chunks: Row[] = [...(first.rows ?? [])]
+      let offset = chunks.length
+      while (offset < total) {
+        const page = await api.extDataRows(NAV_TABLE, {
+          limit: NAV_LIMIT,
+          offset,
+          columns: cols,
+        })
+        const rows = page.rows ?? []
+        if (rows.length === 0) break
+        chunks.push(...rows)
+        offset += rows.length
+      }
+      return { ...first, rows: chunks, total }
+    },
   })
   const metQuery = useQuery({
     queryKey: QK.extDataRows(MET_TABLE, undefined, 200, '策略,分类,上曲线,区间起,区间止,总收益,年化,年化波动,夏普,最大回撤,观测点数,每年观测,口径'),

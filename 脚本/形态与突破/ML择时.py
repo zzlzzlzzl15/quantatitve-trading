@@ -131,6 +131,18 @@ def walk_forward_ml(X: pd.DataFrame, y: pd.Series, years: list[int],
                     params: dict | None = None) -> pd.Series:
     """严格 walk-forward: 每一年用**该年之前**的数据训练。
 
+    ⚠️⚠️ **训练集右端留出 horizon 天的 gap** (2026-12-15 修复, 见 S37):
+        标签 y[t] = 未来 horizon 天的收益, 所以训练集最后一个样本 t 的标签
+        会用到 t+horizon 的价格。若训练集右端 = train_end (验证期起点),
+        则最后 horizon 个样本的标签**泄漏了验证期数据**。
+
+        实测 (修复前):
+            预测 2019: 训练末样本 2018-12-28 → 标签用到 2019-01-15  ❌ 泄漏
+            预测 2021: 训练末样本 2020-12-31 → 标签用到 2021-01-15  ❌ 泄漏
+
+        修后:
+            预测 2019: 训练末样本 2018-12-14 → 标签用到 2018-12-28  ✅
+
     返回: OOS 预测值 (index=日期, 缺失=未预测)
     """
     import lightgbm as lgb
@@ -145,10 +157,12 @@ def walk_forward_ml(X: pd.DataFrame, y: pd.Series, years: list[int],
 
     oos = pd.Series(np.nan, index=X.index)
     for yr in years:
-        # 训练集: 该年之前的 train_years 年
+        # 训练集: 该年之前的 train_years 年, **右端留出 horizon 天的 gap**
+        # (gap 防止最后一个训练样本的标签用到验证期的价格 —— 见 S37)
         train_end = pd.Timestamp(f"{yr}-01-01")
+        train_end_safe = train_end - pd.Timedelta(days=int(horizon * 1.6))
         train_start = pd.Timestamp(f"{yr - train_years}-01-01")
-        tr = (X.index >= train_start) & (X.index < train_end)
+        tr = (X.index >= train_start) & (X.index < train_end_safe)
         te = (X.index >= train_end) & (X.index <= pd.Timestamp(f"{yr}-12-31"))
         if tr.sum() < 250 or te.sum() == 0:
             continue
